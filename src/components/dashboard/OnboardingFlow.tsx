@@ -1,0 +1,313 @@
+'use client'
+
+import { useState } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { createClient } from '@/lib/supabase'
+import { useRouter } from 'next/navigation'
+import { Activity, Dumbbell, ArrowRight, Check, Loader2 } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { completeOnboarding } from '@/app/dashboard/actions'
+
+interface OnboardingFlowProps {
+  user: any
+}
+
+type Step = 'personal' | 'training' | 'goals' | 'recovery' | 'initializing'
+
+const supabase = createClient()
+
+export function OnboardingFlow({ user }: OnboardingFlowProps) {
+  const [step, setStep] = useState<Step>('personal')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [formData, setFormData] = useState({
+    name: '',
+    age: '',
+    height: '',
+    current_weight: '',
+    gender: 'Male',
+    experience_level: 'Intermediate',
+    training_days_per_week: '4',
+    preferred_split: 'PPL',
+    goal: 'Muscle Gain',
+    creatine_usage: true,
+    hydration_target: 4, // Liters
+  })
+
+  const router = useRouter()
+
+  const updateField = (field: string, value: any) => {
+    setFormData(prev => ({ ...prev, [field]: value }))
+  }
+
+  const handleComplete = async () => {
+    setIsSubmitting(true)
+    setError(null)
+    setStep('initializing')
+    
+    try {
+      const payload = {
+        id: user.id,
+        name: formData.name,
+        age: parseInt(formData.age) || 25,
+        height: parseFloat(formData.height) || 180,
+        current_weight: parseFloat(formData.current_weight) || 80,
+        experience_level: formData.experience_level.toLowerCase(),
+        preferred_split: formData.preferred_split,
+        creatine_usage: formData.creatine_usage,
+        hydration_target: formData.hydration_target * 1000,
+        onboarding_completed: true,
+        goal: formData.goal.toLowerCase() === 'muscle gain' ? 'hypertrophy' : 
+              formData.goal.toLowerCase() === 'fat loss' ? 'endurance' : 
+              formData.goal.toLowerCase() === 'strength' ? 'strength' : 'maintenance',
+        updated_at: new Date().toISOString()
+      }
+      
+      const result = await completeOnboarding(payload)
+
+      if (result.error) {
+        throw new Error(result.error)
+      }
+
+      setTimeout(() => {
+        router.push('/dashboard')
+        router.refresh()
+      }, 3500)
+
+    } catch (err: any) {
+      console.error('[Onboarding] System Failure:', err)
+      setError(err.message)
+      setIsSubmitting(false)
+      setStep('recovery')
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-matte-black text-white flex items-center justify-center p-6 overflow-hidden">
+      <div className="absolute inset-0 pointer-events-none">
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full h-full bg-[radial-gradient(circle_at_center,rgba(15,107,62,0.05)_0%,transparent_70%)]" />
+      </div>
+
+      <AnimatePresence mode="wait">
+        {step === 'initializing' ? (
+          <motion.div
+            key="init"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="flex flex-col items-center text-center max-w-xl"
+          >
+            <div className="relative mb-12">
+              <div className="absolute inset-0 bg-forest-green/20 blur-[60px] rounded-full animate-pulse" />
+              <Dumbbell className="w-24 h-24 text-emerald-green glow-green relative z-10" />
+            </div>
+            <h1 className="text-5xl md:text-7xl font-bold tracking-tighter mb-6">
+              SYSTEM <span className="text-emerald-green">INITIALIZED</span>
+            </h1>
+            <p className="text-2xl text-muted-foreground tracking-wide font-medium italic">
+              GymOS is ready for your first session.
+            </p>
+            <div className="mt-12 flex items-center gap-3 text-white/20 uppercase tracking-[0.3em] font-bold text-sm">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Optimizing Neural Path
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key={step}
+            initial={{ opacity: 0, y: 20, filter: 'blur(10px)' }}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, y: -20, filter: 'blur(10px)' }}
+            className="w-full max-w-2xl"
+          >
+            <div className="glass p-12 rounded-[3rem] border-white/10 shadow-2xl relative">
+              <div className="flex items-center gap-3 mb-10">
+                <div className="w-10 h-10 rounded-xl bg-forest-green/20 flex items-center justify-center border border-forest-green/30">
+                  <Activity className="w-5 h-5 text-emerald-green" />
+                </div>
+                <div className="text-sm font-bold tracking-[0.2em] uppercase text-emerald-green">
+                  System Setup • Step {step === 'personal' ? 1 : step === 'training' ? 2 : step === 'goals' ? 3 : 4} of 4
+                </div>
+              </div>
+
+              {step === 'personal' && (
+                <div className="space-y-8">
+                  <h2 className="text-4xl font-bold tracking-tight">Personal Information</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Legal Name</label>
+                      <Input 
+                        value={formData.name} 
+                        onChange={(e) => updateField('name', e.target.value)}
+                        placeholder="e.g. John Doe"
+                        className="h-14 bg-white/5 border-white/10 rounded-xl text-lg"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Age</label>
+                      <Input 
+                        type="number"
+                        value={formData.age} 
+                        onChange={(e) => updateField('age', e.target.value)}
+                        placeholder="e.g. 28"
+                        className="h-14 bg-white/5 border-white/10 rounded-xl text-lg"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Height (cm)</label>
+                      <Input 
+                        type="number"
+                        value={formData.height} 
+                        onChange={(e) => updateField('height', e.target.value)}
+                        placeholder="e.g. 185"
+                        className="h-14 bg-white/5 border-white/10 rounded-xl text-lg"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Current Weight (kg)</label>
+                      <Input 
+                        type="number"
+                        value={formData.current_weight} 
+                        onChange={(e) => updateField('current_weight', e.target.value)}
+                        placeholder="e.g. 82"
+                        className="h-14 bg-white/5 border-white/10 rounded-xl text-lg"
+                      />
+                    </div>
+                  </div>
+                  <Button 
+                    onClick={() => setStep('training')}
+                    className="w-full h-16 rounded-2xl bg-white text-black font-bold text-lg hover:bg-white/90 group"
+                  >
+                    Continue <ArrowRight className="ml-2 w-5 h-5 group-hover:translate-x-1 transition-transform" />
+                  </Button>
+                </div>
+              )}
+
+              {step === 'training' && (
+                <div className="space-y-8">
+                  <h2 className="text-4xl font-bold tracking-tight">Training Profile</h2>
+                  <div className="space-y-6">
+                    <div className="space-y-3">
+                      <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Experience Level</label>
+                      <div className="grid grid-cols-3 gap-3">
+                        {['Beginner', 'Intermediate', 'Advanced'].map(opt => (
+                          <button
+                            key={opt}
+                            onClick={() => updateField('experience_level', opt)}
+                            className={cn(
+                              "h-12 rounded-xl border font-bold text-sm transition-all",
+                              formData.experience_level === opt ? "bg-emerald-green border-emerald-green text-black" : "bg-white/5 border-white/10 text-white/60 hover:border-white/30"
+                            )}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-3">
+                      <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Preferred Split</label>
+                      <div className="grid grid-cols-3 gap-3">
+                        {['PPL', 'Upper Lower', 'Bro Split', 'Full Body', 'Custom'].map(opt => (
+                          <button
+                            key={opt}
+                            onClick={() => updateField('preferred_split', opt)}
+                            className={cn(
+                              "h-12 rounded-xl border font-bold text-sm transition-all",
+                              formData.preferred_split === opt ? "bg-emerald-green border-emerald-green text-black" : "bg-white/5 border-white/10 text-white/60 hover:border-white/30"
+                            )}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex gap-4">
+                    <Button variant="outline" onClick={() => setStep('personal')} className="flex-1 h-16 rounded-2xl border-white/10 bg-white/5 text-white font-bold text-lg">Back</Button>
+                    <Button onClick={() => setStep('goals')} className="flex-2 h-16 rounded-2xl bg-white text-black font-bold text-lg hover:bg-white/90 group">Continue <ArrowRight className="ml-2 w-5 h-5 group-hover:translate-x-1 transition-transform" /></Button>
+                  </div>
+                </div>
+              )}
+
+              {step === 'goals' && (
+                <div className="space-y-8">
+                  <h2 className="text-4xl font-bold tracking-tight">Primary Objective</h2>
+                  <div className="grid grid-cols-1 gap-4">
+                    {['Muscle Gain', 'Fat Loss', 'Recomposition', 'Strength'].map(opt => (
+                      <button
+                        key={opt}
+                        onClick={() => updateField('goal', opt)}
+                        className={cn(
+                          "h-20 rounded-2xl border-2 flex items-center justify-between px-8 text-xl font-bold transition-all",
+                          formData.goal === opt ? "bg-forest-green/20 border-emerald-green text-emerald-green" : "bg-white/5 border-white/10 text-white/40 hover:border-white/30"
+                        )}
+                      >
+                        {opt}
+                        {formData.goal === opt && <Check className="w-6 h-6" />}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-4 pt-4">
+                    <Button variant="outline" onClick={() => setStep('training')} className="flex-1 h-16 rounded-2xl border-white/10 bg-white/5 text-white font-bold text-lg">Back</Button>
+                    <Button onClick={() => setStep('recovery')} className="flex-2 h-16 rounded-2xl bg-white text-black font-bold text-lg hover:bg-white/90 group">Continue <ArrowRight className="ml-2 w-5 h-5 group-hover:translate-x-1 transition-transform" /></Button>
+                  </div>
+                </div>
+              )}
+
+              {step === 'recovery' && (
+                <div className="space-y-8">
+                  <h2 className="text-4xl font-bold tracking-tight">Recovery & Supplements</h2>
+                  <div className="space-y-8">
+                    <div className="flex items-center justify-between p-6 rounded-2xl bg-white/5 border border-white/10">
+                      <div>
+                        <div className="font-bold text-lg">Creatine Tracking</div>
+                        <div className="text-sm text-muted-foreground">Include 5g daily reminder?</div>
+                      </div>
+                      <button 
+                        onClick={() => updateField('creatine_usage', !formData.creatine_usage)}
+                        className={cn(
+                          "w-16 h-8 rounded-full transition-colors relative",
+                          formData.creatine_usage ? "bg-emerald-green" : "bg-white/10"
+                        )}
+                      >
+                        <motion.div 
+                          animate={{ x: formData.creatine_usage ? 34 : 4 }}
+                          className="w-6 h-6 bg-white rounded-full absolute top-1" 
+                        />
+                      </button>
+                    </div>
+
+                    <div className="space-y-4">
+                      <div className="flex justify-between items-end">
+                        <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Hydration Target</label>
+                        <div className="text-2xl font-bold text-emerald-green">{formData.hydration_target}L <span className="text-sm text-muted-foreground">/ day</span></div>
+                      </div>
+                      <input 
+                        type="range" 
+                        min="2" max="8" step="0.5"
+                        value={formData.hydration_target}
+                        onChange={(e) => updateField('hydration_target', parseFloat(e.target.value))}
+                        className="w-full accent-emerald-green h-2 bg-white/10 rounded-full appearance-none cursor-pointer"
+                      />
+                    </div>
+
+                    {error && (
+                      <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-red-500 text-sm font-medium animate-in fade-in slide-in-from-top-2">
+                        System Error: {error}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex gap-4 pt-8">
+                    <Button variant="outline" onClick={() => setStep('goals')} className="flex-1 h-16 rounded-2xl border-white/10 bg-white/5 text-white font-bold text-lg">Back</Button>
+                    <Button onClick={handleComplete} className="flex-2 h-16 rounded-2xl bg-emerald-green text-black font-bold text-lg hover:bg-emerald-green/90 group">Initialize System</Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
