@@ -1,8 +1,14 @@
 'use server'
 
 import { createAdminClient } from '@/utils/supabase/admin'
+import { getAuthenticatedUser } from '@/utils/supabase/server'
 
 export async function seedExercises() {
+  const user = await getAuthenticatedUser()
+  if (!user) {
+    return { success: false, error: 'Unauthorized' }
+  }
+
   const supabase = await createAdminClient()
 
   const exercises = [
@@ -77,11 +83,11 @@ export async function seedExercises() {
     return { success: true, count: count || 0, added: 0 }
   }
 
-  console.log(`[Seed] Inserting ${newExercises.length} new exercises...`)
+  console.log(`[Seed] Inserting/Upserting ${newExercises.length} new exercises...`)
   
   const { data, error } = await supabase
     .from('exercises')
-    .insert(newExercises)
+    .upsert(newExercises, { onConflict: 'name' })
     .select('id')
 
   if (error) {

@@ -1,5 +1,6 @@
 'use server'
 
+import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 
 export async function getExerciseCount() {
@@ -15,13 +16,22 @@ export async function getExercises() {
   const supabase = await createAdminClient()
   const { data, error } = await supabase
     .from('exercises')
-    .select('*')
+    .select('id, name, primary_muscle, secondary_muscles, category, movement_pattern, difficulty_level, equipment')
     .order('name')
   
   return { data: data || [], error }
 }
 
 export async function getUserWorkouts(userId: string) {
+  console.log(`[DB] Fetching workouts for user: ${userId}`)
+  
+  // Verify user authorization before executing read
+  const user = await getAuthenticatedUser()
+  if (!user || user.id !== userId) {
+    console.error('[DB] getUserWorkouts unauthorized fetch attempted.')
+    return { data: [], error: new Error('Unauthorized') }
+  }
+
   const supabase = await createAdminClient()
   const { data, error } = await supabase
     .from('workouts')
@@ -33,11 +43,20 @@ export async function getUserWorkouts(userId: string) {
         default_sets,
         default_reps,
         order,
+        group_id,
+        group_type,
+        group_order,
         exercises (name, primary_muscle, category, difficulty_level)
       )
     `)
     .eq('user_id', userId)
     .order('created_at', { ascending: true })
     
+  if (error) {
+    console.error('[DB] getUserWorkouts error:', error)
+  } else {
+    console.log(`[DB] Successfully fetched ${data?.length || 0} workouts`)
+  }
+
   return { data: data || [], error }
 }

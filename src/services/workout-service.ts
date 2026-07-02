@@ -11,32 +11,65 @@ export class WorkoutService {
     // 1. Validate data
     const validatedLog = WorkoutLogSchema.parse(workoutLog)
     
-    // 2. Insert Workout Log
-    const { data: logData, error: logError } = await supabase
-      .from('workout_logs')
-      .insert(validatedLog)
-      .select()
-      .single()
-
-    if (logError) throw logError
-
-    // 3. Prepare and Insert Set Logs
-    const allSets = exerciseLogs.flatMap((ex) => 
-      ex.sets.map((set) => ({
-        ...set,
-        workout_log_id: logData.id,
-        // Validate each set
-        ...SetLogSchema.parse(set)
-      }))
+    // 2. Prepare Set Logs
+    const allSets = exerciseLogs.flatMap((ex, exIdx) => 
+      ex.sets.map((set) => {
+        const validatedSet = SetLogSchema.parse(set)
+        return {
+          exercise_id: ex.exercise_id,
+          set_number: validatedSet.set_number,
+          weight: validatedSet.weight,
+          reps: validatedSet.reps,
+          rpe: validatedSet.rpe,
+          rir: validatedSet.rir,
+          set_type: validatedSet.set_type || 'working',
+          is_pr: validatedSet.is_pr || false,
+          notes: validatedSet.notes || null,
+          group_id: (validatedSet as any).group_id || null,
+          group_type: (validatedSet as any).group_type || 'straight_set',
+          group_order: (validatedSet as any).group_order !== undefined ? (validatedSet as any).group_order : exIdx
+        }
+      })
     )
 
-    const { error: setsError } = await supabase
-      .from('set_logs')
-      .insert(allSets)
+    console.log(`[WorkoutService] Invoking save_workout_session_atomic for log: ${validatedLog.id} with ${allSets.length} sets...`)
 
-    if (setsError) throw setsError
+    const { data: logId, error: rpcError } = await supabase.rpc(
+      'save_workout_session_atomic',
+      {
+        p_log_id: validatedLog.id,
+        p_user_id: validatedLog.user_id,
+        p_workout_id: validatedLog.workout_id || null,
+        p_duration_seconds: validatedLog.duration_seconds || 0,
+        p_actual_rest_seconds: validatedLog.actual_rest_seconds || 0,
+        p_recommended_rest_seconds: validatedLog.recommended_rest_seconds || 0,
+        p_sets: allSets
+      }
+    )
 
-    return logData
+    if (rpcError) {
+      console.error('[WorkoutService] Atomic Save RPC Error:', rpcError)
+      throw rpcError
+    }
+
+    // Compute total volume in JS for completed sets
+    const totalVolume = allSets.reduce((acc, set) => acc + (Number(set.weight) * Number(set.reps) || 0), 0)
+
+    // Update the workout log with the computed total volume
+    const { error: updateError } = await supabase
+      .from('workout_logs')
+      .update({ total_volume: totalVolume })
+      .eq('id', logId)
+
+    if (updateError) {
+      console.error('[WorkoutService] Error updating total volume for log:', updateError)
+    }
+
+    return {
+      ...validatedLog,
+      total_volume: totalVolume,
+      id: logId
+    }
   }
 
   static async getExerciseHistory(supabase: SupabaseClient, userId: string, exerciseId: string, limit = 5) {
@@ -458,5 +491,115 @@ export class WorkoutService {
       })
     
     if (error) console.error('Error saving AI recommendation:', error)
+  }
+
+  static async getWeeklyMuscleVolume(supabase: SupabaseClient, userId: string): Promise<Record<string, number>> {
+    const adminClient = await createAdminClient()
+    const { data, error } = await adminClient
+      .from('v_weekly_muscle_volume')
+      .select('primary_muscle, volume_last_7_days')
+      .eq('user_id', userId)
+    if (error || !data) return {}
+    const result: Record<string, number> = {}
+    data.forEach((row: any) => {
+      result[row.primary_muscle] = Number(row.volume_last_7_days) || 0
+    })
+    return result
+  }
+
+  static async getWeeklyVolumeTargets(supabase: SupabaseClient, userId: string): Promise<Record<string, number>> {
+    return {
+      'Chest': 12,
+      'Back': 12,
+      'Quads': 10,
+      'Hamstrings': 10,
+      'Shoulders': 10,
+      'Biceps': 8,
+      'Triceps': 8,
+      'Calves': 6
+    }
+  }
+
+  static async getWorkoutStreakData(supabase: SupabaseClient, userId: string): Promise<{ currentStreak: number; longestStreak: number }> {
+    const adminClient = await createAdminClient()
+    const { data, error } = await adminClient
+      .from('workout_logs')
+      .select('started_at')
+      .eq('user_id', userId)
+      .order('started_at', { ascending: false })
+
+    if (error || !data || data.length === 0) {
+      return { currentStreak: 0, longestStreak: 0 }
+    }
+
+    const dates = data.map(log => new Date(log.started_at).toDateString())
+    const uniqueDates = Array.from(new Set(dates))
+
+    let currentStreak = 0
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const yesterday = new Date(today)
+    yesterday.setDate(yesterday.getDate() - 1)
+
+    const lastWorkoutDate = new Date(uniqueDates[0])
+    lastWorkoutDate.setHours(0, 0, 0, 0)
+
+    if (lastWorkoutDate.getTime() === today.getTime() || lastWorkoutDate.getTime() === yesterday.getTime()) {
+      for (let i = 0; i < uniqueDates.length; i++) {
+        const d = new Date(uniqueDates[i])
+        d.setHours(0, 0, 0, 0)
+        
+        const expected = new Date(lastWorkoutDate)
+        expected.setDate(expected.getDate() - i)
+        expected.setHours(0, 0, 0, 0)
+
+        if (d.getTime() === expected.getTime()) {
+          currentStreak++
+        } else {
+          break
+        }
+      }
+    }
+
+    let longestStreak = 0
+    let tempStreak = 0
+    let prevDate: Date | null = null
+
+    const sortedDates = uniqueDates.map(d => new Date(d)).sort((a, b) => a.getTime() - b.getTime())
+
+    for (const d of sortedDates) {
+      d.setHours(0, 0, 0, 0)
+      if (!prevDate) {
+        tempStreak = 1
+      } else {
+        const diffTime = d.getTime() - prevDate.getTime()
+        const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24))
+        if (diffDays === 1) {
+          tempStreak++
+        } else if (diffDays > 1) {
+          longestStreak = Math.max(longestStreak, tempStreak)
+          tempStreak = 1
+        }
+      }
+      prevDate = d
+    }
+    longestStreak = Math.max(longestStreak, tempStreak)
+
+    return { currentStreak, longestStreak }
+  }
+
+  static async getExerciseLastNote(supabase: SupabaseClient, userId: string, exerciseId: string): Promise<string | null> {
+    const adminClient = await createAdminClient()
+    const { data, error } = await adminClient
+      .from('set_logs')
+      .select('notes, workout_logs!inner(user_id, started_at)')
+      .eq('exercise_id', exerciseId)
+      .eq('workout_logs.user_id', userId)
+      .not('notes', 'is', null)
+      .order('workout_logs.started_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (error || !data) return null
+    return (data as any).notes
   }
 }

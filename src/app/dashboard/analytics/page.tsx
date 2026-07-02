@@ -1,4 +1,4 @@
-import { createClient } from '@/utils/supabase/server'
+import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { AnalyticsService } from '@/services/analytics-service'
 import { AnalyticsDashboardV3 } from '@/components/dashboard/analytics/AnalyticsDashboardV3'
@@ -6,14 +6,35 @@ import { AnalyticsDashboardV3 } from '@/components/dashboard/analytics/Analytics
 export const dynamic = 'force-dynamic'
 
 export default async function AnalyticsPage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getAuthenticatedUser()
 
   if (!user) {
     redirect('/login')
   }
 
-  const analyticsData = await AnalyticsService.getAnalyticsV3Data(user.id)
+  const supabase = await createClient()
+  
+  let analyticsData = null
+  let fetchError = null
+  try {
+    analyticsData = await AnalyticsService.getAnalyticsV3Data(supabase, user.id)
+  } catch (err: any) {
+    console.error('[AnalyticsPage] Error loading performance analytics:', err)
+    fetchError = err.message || 'Failed to retrieve performance analytics.'
+  }
+
+  if (fetchError) {
+    return (
+      <div className="p-8 pt-6 max-w-7xl mx-auto text-center space-y-4">
+        <h2 className="text-4xl font-bold tracking-tight text-gradient">Performance Analytics</h2>
+        <div className="py-20 glass rounded-[2.5rem] border-white/5 space-y-4">
+          <p className="text-red-400 font-bold">Failed to Load Intelligence Feed</p>
+          <p className="text-muted-foreground text-sm max-w-md mx-auto">{fetchError}</p>
+          <p className="text-muted-foreground text-xs">Please contact support or verify your database connection if this persists.</p>
+        </div>
+      </div>
+    )
+  }
 
   if (!analyticsData) {
     return (

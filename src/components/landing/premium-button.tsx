@@ -26,9 +26,6 @@ export function PremiumButton({ children, onClick, className }: PremiumButtonPro
       {/* Magnetic/Glass inner layer */}
       <div className="absolute inset-0 bg-linear-to-br from-white/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
       
-      {/* Ripple effect placeholder (visual only) */}
-      <div className="absolute inset-0 bg-emerald-green/10 scale-0 group-active:scale-100 transition-transform duration-500 rounded-full" />
-      
       <span className="relative z-10 flex items-center gap-2 tracking-widest">
         {children}
       </span>

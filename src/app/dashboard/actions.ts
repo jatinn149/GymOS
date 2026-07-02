@@ -1,16 +1,14 @@
 'use server'
 
-import { createClient } from '@/utils/supabase/server'
-import { createAdminClient } from '@/utils/supabase/admin'
+import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 
 export async function completeOnboarding(payload: any) {
-  // 1. We still use the standard client to VERIFY the user session exists
-  const authClient = await createClient()
-  const { data: { user }, error: authError } = await authClient.auth.getUser()
+  // 1. Verify user session using header-optimized auth helper
+  const user = await getAuthenticatedUser()
   
-  if (authError || !user) {
-    console.error('[Action] Auth Verification Failed:', authError)
+  if (!user) {
+    console.error('[Action] Onboarding Verification Failed: No user')
     return { error: 'Unauthorized session' }
   }
 
@@ -20,21 +18,20 @@ export async function completeOnboarding(payload: any) {
     return { error: 'Identity mismatch' }
   }
 
-  // 3. ROOT FIX: Use Admin Client to bypass RLS for profile initialization
-  // This is the optimal way to handle "First Row" creation
-  const adminClient = await createAdminClient()
-  console.log('[Action] Using Admin Privileges for profile sync...')
+  // 3. ROOT FIX: Use the user-scoped client since RLS policies are now declared
+  const authClient = await createClient()
+  console.log('[Action] Syncing profile using user-scoped client...')
 
-  const { error: dbError } = await adminClient
+  const { error: dbError } = await authClient
     .from('users')
     .upsert(payload)
 
   if (dbError) {
-    console.error('[Action] Critical Admin DB Error:', dbError)
+    console.error('[Action] Critical DB Error:', dbError)
     return { error: dbError.message }
   }
 
-  console.log('[Action] Profile synced successfully via Service Role.')
+  console.log('[Action] Profile synced successfully.')
 
   // 4. Force cache reset
   revalidatePath('/dashboard')
@@ -44,10 +41,10 @@ export async function completeOnboarding(payload: any) {
 }
 
 export async function logHydrationAction(amountMl: number) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getAuthenticatedUser()
   if (!user) return { error: 'Unauthorized' }
 
+  const supabase = await createClient()
   const { error } = await supabase
     .from('hydration_logs')
     .insert({
@@ -62,10 +59,10 @@ export async function logHydrationAction(amountMl: number) {
 }
 
 export async function logCreatineAction() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getAuthenticatedUser()
   if (!user) return { error: 'Unauthorized' }
 
+  const supabase = await createClient()
   const { error } = await supabase
     .from('supplement_logs')
     .insert({

@@ -1,4 +1,4 @@
-import { createClient } from '@/utils/supabase/server'
+import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { AIContextBuilder } from '@/ai/context-builder'
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -8,8 +8,7 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ exerciseId: string }> }
 ) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getAuthenticatedUser()
 
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

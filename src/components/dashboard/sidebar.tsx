@@ -38,7 +38,7 @@ export function Sidebar() {
   }
 
   return (
-    <aside className="w-72 border-r border-white/5 bg-matte-black flex flex-col relative overflow-hidden">
+    <aside className="hidden md:flex w-72 border-r border-white/5 bg-matte-black flex-col relative overflow-hidden">
       {/* HUD DECO */}
       <div className="absolute top-0 right-0 w-px h-full bg-gradient-to-b from-transparent via-forest-green/20 to-transparent" />
       

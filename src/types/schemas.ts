@@ -43,7 +43,9 @@ export const WorkoutLogSchema = z.object({
   started_at: z.string(),
   ended_at: z.string().nullable().optional(),
   total_volume: z.number().optional(),
-  duration_seconds: z.number().optional()
+  duration_seconds: z.number().optional(),
+  actual_rest_seconds: z.number().optional(),
+  recommended_rest_seconds: z.number().optional()
 })
 
 export type WorkoutLog = z.infer<typeof WorkoutLogSchema>
@@ -61,6 +63,9 @@ export const SetLogSchema = z.object({
   is_pr: z.boolean().default(false),
   is_completed: z.boolean().default(false),
   notes: z.string().nullable().optional(),
+  group_id: z.string().optional().nullable(),
+  group_type: z.string().optional().nullable(),
+  group_order: z.number().optional().nullable(),
   created_at: z.string().optional()
 })
 
@@ -68,8 +73,9 @@ export type SetLog = z.infer<typeof SetLogSchema>
 
 export const AIRecommendationSchema = z.object({
   id: z.string().uuid().optional(),
-  user_id: z.string().uuid(),
+  user_id: z.string().uuid().optional(),
   workout_log_id: z.string().uuid().optional(),
+  exercise_id: z.string().optional(),
   exercise_name: z.string(),
   overload_type: z.enum(['weight', 'reps', 'volume', 'intensity']),
   recommendation: z.array(z.object({
@@ -77,7 +83,7 @@ export const AIRecommendationSchema = z.object({
     reps: z.number()
   })),
   reasoning: z.string(),
-  confidence_score: z.number().min(0).max(100),
+  confidence_score: z.number().min(0).max(100).optional(),
   created_at: z.string().optional()
 })
 

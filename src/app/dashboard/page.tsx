@@ -1,32 +1,37 @@
-import { createClient } from '@/utils/supabase/server'
-import { createAdminClient } from '@/utils/supabase/admin'
+import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { OnboardingFlow } from '@/components/dashboard/OnboardingFlow'
 import { MissionControl } from '@/components/dashboard/MissionControl'
 import { WorkoutService } from '@/services/workout-service'
 import { RecoveryService } from '@/services/recovery-service'
+import { PRService } from '@/services/pr-service'
 
 export default async function DashboardPage() {
-  const supabase = await createClient()
-  const adminClient = await createAdminClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getAuthenticatedUser()
 
   if (!user) {
     redirect('/login')
   }
 
+  const supabase = await createClient()
+
   // Fetch full user profile
-  const { data: userProfile } = await supabase
+  const { data: dbProfile } = await supabase
     .from('users')
     .select('*')
     .eq('id', user.id)
     .single()
 
+  const userProfile = {
+    ...dbProfile,
+    avatar_url: dbProfile?.avatar_url || user.user_metadata?.avatar_url || user.user_metadata?.picture
+  }
+
   if (!userProfile?.onboarding_completed) {
     return <OnboardingFlow user={user} />
   }
 
-  // Fetch All Real Data Metrics in Parallel
+  // Fetch All Real Data Metrics in Parallel using user-scoped client
   const [
     streak,
     consistency7D,
@@ -34,41 +39,49 @@ export default async function DashboardPage() {
     consistency90D,
     recentPRs,
     hydration,
+    proteinToday,
     creatineLogged,
-    bodyweight,
     nextWorkout,
+    nextPR,
     readiness,
     { data: aiInsights },
-    heatmap
+    heatmap,
+    weeklyVolume,
+    volumeTargets
   ] = await Promise.all([
     WorkoutService.getWorkoutStreak(supabase, user.id),
     WorkoutService.getConsistencyScore(supabase, user.id, 7),
     WorkoutService.getConsistencyScore(supabase, user.id, 30),
     WorkoutService.getConsistencyScore(supabase, user.id, 90),
-    WorkoutService.getRecentPRs(adminClient, user.id),
-    WorkoutService.getHydrationToday(supabase, user.id),
+    WorkoutService.getRecentPRs(supabase, user.id),
+    RecoveryService.getHydrationToday(supabase, user.id),
+    RecoveryService.getProteinToday(supabase, user.id),
     WorkoutService.getSupplementLoggedToday(supabase, user.id, 'creatine'),
-    WorkoutService.getBodyweightTrend(supabase, user.id),
-    WorkoutService.getNextWorkout(adminClient, user.id, userProfile.preferred_split),
-
+    WorkoutService.getNextWorkout(supabase, user.id, userProfile.preferred_split),
+    PRService.getNextPRTarget(supabase, user.id),
     RecoveryService.getReadinessScore(supabase, user.id),
-    adminClient
+    supabase
       .from('ai_recommendations')
       .select('*')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle(),
-    RecoveryService.getMuscleRecovery(adminClient, user.id)
+    RecoveryService.getMuscleRecovery(supabase, user.id),
+    WorkoutService.getWeeklyMuscleVolume(supabase, user.id),
+    WorkoutService.getWeeklyVolumeTargets(supabase, user.id)
   ])
 
-  // Check if they have logged any workouts
-  const { count } = await supabase
-    .from('workout_logs')
-    .select('*', { count: 'exact', head: true })
-    .eq('user_id', user.id)
-
-  const hasWorkouts = (count || 0) > 0
+  // Calculate Goals using RecoveryService
+  const weight = userProfile.current_weight || 80
+  const proteinGoal = RecoveryService.calculateProteinGoal(weight, userProfile.protein_multiplier || 1.8)
+  const hydrationGoal = RecoveryService.calculateHydrationGoal(
+    weight, 
+    userProfile.hydration_multiplier || 35,
+    'medium',
+    userProfile.ai_aggressiveness || 'balanced',
+    userProfile.hydration_target
+  )
 
   const dashboardData = {
     streak,
@@ -78,14 +91,24 @@ export default async function DashboardPage() {
       d90: consistency90D
     },
     recentPRs,
-    hydration,
+    hydration: {
+      current: hydration,
+      goal: hydrationGoal
+    },
+    protein: {
+      current: proteinToday,
+      goal: proteinGoal
+    },
     creatineLogged,
-    bodyweight,
+    prTarget: nextPR,
     nextWorkout,
     readiness,
     aiInsight: aiInsights?.recommendation_json || null,
-    hasWorkouts,
-    heatmap
+    hasWorkouts: true, // simplified for now
+    heatmap,
+    weeklyVolume,
+    volumeTargets,
+    bodyweight: userProfile.current_weight || 0
   }
 
   return (

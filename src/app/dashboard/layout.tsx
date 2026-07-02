@@ -1,4 +1,5 @@
 import { Sidebar } from '@/components/dashboard/sidebar'
+import { MobileNav } from '@/components/dashboard/mobile-nav'
 
 export default function DashboardLayout({
   children,
@@ -6,11 +7,12 @@ export default function DashboardLayout({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen bg-background">
       <Sidebar />
-      <main className="flex-1 bg-background overflow-y-auto">
+      <main className="flex-1 overflow-y-auto pb-24 md:pb-0 relative">
         {children}
       </main>
+      <MobileNav />
     </div>
   )
 }

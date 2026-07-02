@@ -7,8 +7,7 @@ import { Input } from '@/components/ui/input'
 import { useQuery } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase'
 import { useActiveWorkout } from '@/stores/use-active-workout'
-
-const supabase = createClient()
+import { getExercises } from '@/app/dashboard/workouts/check-db'
 
 export function ExerciseSelector({ onSelect }: { onSelect: () => void }) {
   const [search, setSearch] = useState('')
@@ -17,10 +16,7 @@ export function ExerciseSelector({ onSelect }: { onSelect: () => void }) {
   const { data: exercises, isLoading } = useQuery({
     queryKey: ['exercises'],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('exercises')
-        .select('*')
-        .order('name')
+      const { data, error } = await getExercises()
       if (error) throw error
       return data
     }

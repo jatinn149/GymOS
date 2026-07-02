@@ -11,41 +11,99 @@ export class AIService {
     history: any[],
     userSettings: any
   ): Promise<AIRecommendation> {
-    const prompt = `
-      You are an elite strength coach. Analyze the workout history and suggest a progressive overload for the next session.
-      
-      Exercise: ${exerciseName}
-      History: ${JSON.stringify(history)}
-      User Mode: ${userSettings.ai_aggressiveness || 'balanced'}
-      
-      RULES:
-      1. Increase weight by NO MORE than 5% for compounds, 2.5kg for isolation.
-      2. If reps were maxed out last time, increase weight.
-      3. If reps were low, keep weight and aim for more reps.
-      4. Suggest 3 sets.
-      5. Respond ONLY with valid JSON.
-      
-      OUTPUT FORMAT:
-      {
-        "exercise_id": "...", 
-        "exercise_name": "${exerciseName}",
-        "recommendation": [{"set": 1, "weight": 100, "reps": "8-10"}],
-        "reasoning": "...",
-        "confidence": 0.9,
-        "overload_type": "weight"
+    try {
+      if (!process.env.GROQ_API_KEY) {
+        throw new Error('GROQ_API_KEY is not configured.')
       }
-    `
 
-    const completion = await groq.chat.completions.create({
-      messages: [{ role: 'user', content: prompt }],
-      model: 'llama-3.3-70b-versatile',
-      response_format: { type: 'json_object' },
-    })
+      const prompt = `
+        You are an elite strength coach. Analyze the workout history and suggest a progressive overload for the next session.
+        
+        Exercise: ${exerciseName}
+        History: ${JSON.stringify(history)}
+        User Mode: ${userSettings.ai_aggressiveness || 'balanced'}
+        
+        RULES:
+        1. Increase weight by NO MORE than 5% for compounds, 2.5kg for isolation.
+        2. If reps were maxed out last time, increase weight.
+        3. If reps were low, keep weight and aim for more reps.
+        4. Suggest 3 sets.
+        5. Respond ONLY with valid JSON.
+        
+        OUTPUT FORMAT:
+        {
+          "exercise_id": "", 
+          "exercise_name": "${exerciseName}",
+          "recommendation": [{"set": 1, "weight": 100, "reps": "8-10"}],
+          "reasoning": "...",
+          "confidence": 0.9,
+          "overload_type": "weight"
+        }
+      `
 
-    const rawResponse = JSON.parse(completion.choices[0]?.message?.content || '{}')
-    
-    // Safety Validation Layer
-    return this.validateAndSanitize(rawResponse)
+      const completion = await groq.chat.completions.create({
+        messages: [{ role: 'user', content: prompt }],
+        model: 'llama-3.3-70b-versatile',
+        response_format: { type: 'json_object' },
+      })
+
+      const rawResponse = JSON.parse(completion.choices[0]?.message?.content || '{}')
+      
+      // Safety Validation Layer
+      return this.validateAndSanitize(rawResponse, exerciseName)
+    } catch (error) {
+      console.error('[AIService] generateRecommendation failed. Falling back to progressive overload heuristics:', error)
+      
+      // Heuristic fallback logic
+      let weight = 40
+      let reps = 8
+      let overloadType: 'weight' | 'reps' | 'volume' | 'intensity' = 'reps'
+      let reasoning = 'AI subsystem offline. Initializing default baseline protocol.'
+
+      if (history && history.length > 0) {
+        // Sort history by date/created_at descending
+        const sortedHistory = [...history].sort((a, b) => {
+          const dateA = new Date(a.date || a.created_at || 0).getTime()
+          const dateB = new Date(b.date || b.created_at || 0).getTime()
+          return dateB - dateA
+        })
+        const lastSession = sortedHistory[0]
+        
+        if (lastSession && typeof lastSession.weight === 'number' && typeof lastSession.reps === 'number') {
+          weight = lastSession.weight
+          reps = lastSession.reps
+          
+          if (reps >= 10) {
+            // Progression: increment weight
+            const isCompound = ['bench', 'squat', 'deadlift', 'press', 'row'].some(word => 
+              exerciseName.toLowerCase().includes(word)
+            )
+            const increment = isCompound ? Math.max(2.5, Math.round((weight * 0.05) / 2.5) * 2.5) : 2.5
+            weight = weight + increment
+            overloadType = 'weight'
+            reasoning = `AI subsystem offline. Target volume completed in previous session. Incremented load by ${increment}kg.`
+          } else {
+            // Progression: increase reps
+            reps = reps + 1
+            overloadType = 'reps'
+            reasoning = `AI subsystem offline. Target repetition range not completed yet. Aiming for +1 rep at ${weight}kg.`
+          }
+        }
+      }
+
+      return {
+        exercise_id: '',
+        exercise_name: exerciseName,
+        recommendation: [
+          { weight, reps },
+          { weight, reps },
+          { weight, reps }
+        ],
+        reasoning,
+        confidence_score: 80,
+        overload_type: overloadType
+      }
+    }
   }
 
   static async generateMuscleCoachInsights(
@@ -56,50 +114,127 @@ export class AIService {
       exercises: { name: string, progressionTrend: string, change30Day: number }[]
     }[]
   ): Promise<Record<string, string>> {
-    const prompt = `
-      You are an elite performance coach. Analyze the workout data for these muscle groups and provide a single, high-impact insight (max 2 sentences) for EACH group.
-      
-      DATA:
-      ${JSON.stringify(muscleData)}
-      
-      RULES:
-      1. Be direct, technical, and analytical.
-      2. Focus on volume trends, plateaus, and progression.
-      3. Speak as a professional coach reviewing a training log.
-      4. Respond ONLY with a valid JSON object where keys are muscle names and values are the insights.
-      
-      FORMAT:
-      {
-        "Chest": "...",
-        "Back": "..."
-      }
-    `
-
-    const completion = await groq.chat.completions.create({
-      messages: [{ role: 'user', content: prompt }],
-      model: 'llama-3.3-70b-versatile',
-      response_format: { type: 'json_object' },
-    })
-
     try {
+      if (!process.env.GROQ_API_KEY) {
+        throw new Error('GROQ_API_KEY is not configured.')
+      }
+
+      const prompt = `
+        You are an elite performance coach. Analyze the workout data for these muscle groups and provide a single, high-impact insight (max 2 sentences) for EACH group.
+        
+        DATA:
+        ${JSON.stringify(muscleData)}
+        
+        RULES:
+        1. Be direct, technical, and analytical.
+        2. Focus on volume trends, plateaus, and progression.
+        3. Speak as a professional coach reviewing a training log.
+        4. Respond ONLY with a valid JSON object where keys are muscle names and values are the insights.
+        
+        FORMAT:
+        {
+          "Chest": "...",
+          "Back": "..."
+        }
+      `
+
+      const completion = await groq.chat.completions.create({
+        messages: [{ role: 'user', content: prompt }],
+        model: 'llama-3.3-70b-versatile',
+        response_format: { type: 'json_object' },
+      })
+
       return JSON.parse(completion.choices[0]?.message?.content || '{}')
     } catch (e) {
-      console.error('Failed to parse AI coach insights', e)
-      return {}
+      console.error('[AIService] generateMuscleCoachInsights failed. Using heuristic insights fallback:', e)
+      
+      const fallbackInsights: Record<string, string> = {}
+      muscleData.forEach(m => {
+        if (m.strengthTrend > 0) {
+          fallbackInsights[m.muscleName] = `Positive progression trend (+${m.strengthTrend}%) observed in ${m.muscleName}. Maintain progressive overload intensity.`
+        } else if (m.strengthTrend < 0) {
+          fallbackInsights[m.muscleName] = `Stagnation detected in ${m.muscleName} progression. Consider deloading volume or switching variation patterns.`
+        } else {
+          fallbackInsights[m.muscleName] = `Volume levels are steady for ${m.muscleName}. Ensure recovery compliance matches training loads.`
+        }
+      })
+      return fallbackInsights
     }
   }
 
-  private static validateAndSanitize(data: any): AIRecommendation {
+  static async generateRecoveryInsight(
+    recoveryData: {
+      proteinAdherence: number,
+      hydrationAdherence: number,
+      creatineConsistency: number,
+      workoutLoad: string,
+      recoveryScore: number,
+      bodyweightTrend: string
+    }
+  ): Promise<string> {
+    try {
+      if (!process.env.GROQ_API_KEY) {
+        throw new Error('GROQ_API_KEY is not configured.')
+      }
+
+      const prompt = `
+        You are an elite recovery specialist. Analyze the athlete's adherence data and provide a single, high-impact insight (max 3 sentences).
+        
+        DATA:
+        ${JSON.stringify(recoveryData)}
+        
+        RULES:
+        1. Be extremely concise.
+        2. Identify the single most important factor for recovery today.
+        3. Use a professional, Mission Control tone.
+        4. Focus on how adherence supports the workout load.
+        5. Respond ONLY with the insight text.
+      `
+
+      const completion = await groq.chat.completions.create({
+        messages: [{ role: 'user', content: prompt }],
+        model: 'llama-3.3-70b-versatile',
+      })
+
+      return completion.choices[0]?.message?.content || "Data analysis complete. Adherence is optimal."
+    } catch (error) {
+      console.error('[AIService] generateRecoveryInsight failed. Using local recovery heuristic fallback:', error)
+      
+      let insight = "Adherence metrics are stable. Ensure 7-8 hours of sleep and keep recovery hydration levels steady."
+      if (recoveryData.proteinAdherence < 70) {
+        insight = `Protein intake is below target (${recoveryData.proteinAdherence}%). Prioritize high-quality amino acids immediately to support muscle protein synthesis.`
+      } else if (recoveryData.hydrationAdherence < 70) {
+        insight = `Hydration levels are critical (${recoveryData.hydrationAdherence}%). Restore fluid levels with electrolyte-infused water to prevent output stalls.`
+      } else if (recoveryData.recoveryScore < 50) {
+        insight = `Physical recovery score has depleted (${recoveryData.recoveryScore}%). Recommend reducing training volume or planning a tactical deload session.`
+      }
+      return insight
+    }
+  }
+
+  private static validateAndSanitize(data: any, exerciseName: string): AIRecommendation {
+    // Map confidence (0.0 - 1.0) from LLM to confidence_score (0 - 100) if needed
+    if (typeof data.confidence === 'number' && data.confidence_score === undefined) {
+      data.confidence_score = Math.round(data.confidence * 100)
+    }
+
+    // Ensure exercise_id is set
+    if (data.exercise_id === undefined) {
+      data.exercise_id = ''
+    }
+
     // 1. Structural Validation
     const parsed = AIRecommendationSchema.parse(data)
 
     // 2. Logical Safety Constraints
     parsed.recommendation = parsed.recommendation.map((set) => ({
       ...set,
-      // Ensure no insane weight jumps (e.g., > 20% in one go)
-      // This would require baseline weight which we'd get from context
-      weight: Math.min(set.weight, 500), // Sanity cap
+      weight: Math.min(Math.max(0, set.weight), 500), // Sanity bounds
     }))
+
+    if (!parsed.exercise_name) {
+      parsed.exercise_name = exerciseName
+    }
 
     return parsed
   }

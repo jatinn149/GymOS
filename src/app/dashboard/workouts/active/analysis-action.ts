@@ -1,11 +1,29 @@
 'use server'
 
-import { createAdminClient } from '@/utils/supabase/admin'
+import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 
 export async function finishWorkoutAnalysis(workoutLogId: string, userId: string) {
-  const supabase = await createAdminClient()
+  // 1. Authenticate user session using header-optimized helper
+  const user = await getAuthenticatedUser()
+  if (!user || user.id !== userId) {
+    return { success: false, error: 'Unauthorized: Session identity mismatch' }
+  }
 
-  // 1. Fetch the workout session results
+  const supabase = await createClient()
+
+  // 2. Validate that the workout log actually belongs to the authenticated user
+  const { data: logOwnerCheck, error: ownerError } = await supabase
+    .from('workout_logs')
+    .select('user_id')
+    .eq('id', workoutLogId)
+    .single()
+
+  if (ownerError || !logOwnerCheck || logOwnerCheck.user_id !== user.id) {
+    console.error('[analysis-action] Owner verification failed:', ownerError)
+    return { success: false, error: 'Unauthorized: Workout session access denied' }
+  }
+
+  // 3. Fetch the workout session results
   const { data: sets, error: setsError } = await supabase
     .from('set_logs')
     .select(`
@@ -21,7 +39,7 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
 
   if (setsError || !sets) return { success: false, error: 'Could not fetch session data' }
 
-  // 2. PR Detection Logic (All sets can technically be PRs, but usually working sets)
+  // 4. PR Detection Logic
   let sessionPRCount = 0
   const exerciseGroups: Record<string, any[]> = {}
   
@@ -34,7 +52,7 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
   })
 
   for (const [exId, exSets] of Object.entries(exerciseGroups)) {
-    // Get Previous PB
+    // Get Previous PB using user-scoped client
     const { data: previousPB } = await supabase
       .from('set_logs')
       .select('weight, reps')
@@ -93,8 +111,8 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
         workout_log_id: workoutLogId,
         exercise_name: exName,
         overload_type: 'intensity',
-        recommendation: `Plateau Alert: Consider a deload or substitution for ${exName}.`,
-        reasoning: `Load and volume have stagnated over the last 3 sessions. Fatigue accumulation likely.`,
+        recommendation: [{ weight: maxWeight, reps: Math.max(1, Math.floor(avgReps * 0.7)) }],
+        reasoning: `Plateau Alert: Consider a deload or substitution for ${exName}. Load and volume have stagnated.`,
         confidence_score: 95
       })
     } else if (avgReps >= 10) {
@@ -103,8 +121,8 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
         workout_log_id: workoutLogId,
         exercise_name: exName,
         overload_type: 'weight',
-        recommendation: `Increase load by 2.5kg for ${exName}.`,
-        reasoning: `Completed ${exSets.length} sets at ${maxWeight}kg averaging ${avgReps.toFixed(1)} reps, exceeding volume threshold.`,
+        recommendation: [{ weight: maxWeight + 2.5, reps: Math.floor(avgReps) }],
+        reasoning: `Completed ${exSets.length} sets at ${maxWeight}kg averaging ${avgReps.toFixed(1)} reps, exceeding volume threshold. Increase load.`,
         confidence_score: 92
       })
     } else {
@@ -113,37 +131,14 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
         workout_log_id: workoutLogId,
         exercise_name: exName,
         overload_type: 'reps',
-        recommendation: `Maintain weight, aim for +1 rep per set on ${exName}.`,
-        reasoning: `Currently averaging ${avgReps.toFixed(1)} reps. Neural adaptation phase active.`,
+        recommendation: [{ weight: maxWeight, reps: Math.floor(avgReps) + 1 }],
+        reasoning: `Currently averaging ${avgReps.toFixed(1)} reps. Neural adaptation phase active. Aim for +1 rep.`,
         confidence_score: 88
       })
     }
   }
 
-  // 3. Save recommendations
-  if (recommendations.length > 0) {
-    // Structure recommendation field correctly for the new array schema
-    const formattedRecs = recommendations.map(r => ({
-      ...r,
-      recommendation: [{ weight: 0, reps: 0 }] // Dummy format to satisfy the new array schema temporarily, UI parsing needs adjustment or we store it as text and map in UI
-    }))
-    
-    // Actually, wait, the schema expects recommendation to be an array of objects. Let me fix the schema formatting.
-    const validRecs = recommendations.map(r => ({
-      user_id: r.user_id,
-      workout_log_id: r.workout_log_id,
-      exercise_name: r.exercise_name,
-      overload_type: r.overload_type,
-      recommendation: r.recommendation, // We need to handle this discrepancy. I'll format as JSON.
-      reasoning: r.reasoning,
-      confidence_score: r.confidence_score
-    }))
-    
-    // Quick fix: the DB column `recommendation_json` might just be a string or JSONB. 
-    // Wait, the DB table `ai_recommendations` has `recommendation_json` column. Let's look at WorkoutService.
-  }
-
-  // 4. Update recovery (Deload Engine Logic)
+  // 5. Update recovery (Deload Engine Logic)
   const readiness = plateauDetected ? 40 : Math.max(70 - (workingSets.length * 2), 50)
   const fatigue = plateauDetected ? 80 : Math.min(30 + (workingSets.length * 2), 90)
   

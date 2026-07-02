@@ -57,20 +57,20 @@ export function OverviewTab({ data }: { data: AnalyticsV3Data }) {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 md:gap-12">
         {/* RELATIVE DEVELOPMENT */}
-        <section className="space-y-8">
-          <h3 className="text-xs font-black tracking-[0.3em] text-muted-foreground uppercase ml-1">Relative Development</h3>
-          <div className="glass rounded-[2.5rem] p-8 border-white/5 space-y-6">
+        <section className="space-y-6 md:space-y-8">
+          <h3 className="text-[10px] md:text-xs font-black tracking-[0.3em] text-muted-foreground uppercase ml-1">Relative Development</h3>
+          <div className="glass rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-8 border-white/5 space-y-6 overflow-hidden">
             {relativeDevelopment.map((item) => (
               <div key={item.muscle} className="space-y-2">
                 <div className="flex justify-between items-end">
-                  <span className="text-lg font-bold">{item.muscle}</span>
-                  <span className={`font-black ${item.change >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                  <span className="text-base md:text-lg font-bold">{item.muscle}</span>
+                  <span className={`font-black text-sm md:text-base ${item.change >= 0 ? 'text-green-400' : 'text-red-400'}`}>
                     {item.change >= 0 ? '+' : ''}{item.change}%
                   </span>
                 </div>
-                <div className="h-3 bg-white/5 rounded-full overflow-hidden">
+                <div className="h-2.5 md:h-3 bg-white/5 rounded-full overflow-hidden">
                   <motion.div 
                     initial={{ width: 0 }}
                     whileInView={{ width: `${Math.min(100, Math.max(10, 50 + item.change * 2))}%` }}
@@ -83,23 +83,23 @@ export function OverviewTab({ data }: { data: AnalyticsV3Data }) {
         </section>
 
         {/* RECENT PRs */}
-        <section className="space-y-8">
-          <h3 className="text-xs font-black tracking-[0.3em] text-muted-foreground uppercase ml-1">Recent PRs</h3>
+        <section className="space-y-6 md:space-y-8">
+          <h3 className="text-[10px] md:text-xs font-black tracking-[0.3em] text-muted-foreground uppercase ml-1">Recent PRs</h3>
           <div className="space-y-4">
             {overview.recentPRs.map((pr, idx) => (
-              <div key={idx} className="glass rounded-3xl p-6 border-white/5 flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center">
-                    <History className="w-6 h-6 text-muted-foreground" />
+              <div key={idx} className="glass rounded-2xl md:rounded-3xl p-5 md:p-6 border-white/5 flex items-center justify-between gap-4 overflow-hidden">
+                <div className="flex items-center gap-3 md:gap-4 truncate">
+                  <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl md:rounded-2xl bg-white/5 flex items-center justify-center shrink-0">
+                    <History className="w-5 h-5 md:w-6 md:h-6 text-muted-foreground" />
                   </div>
-                  <div>
-                    <h5 className="font-bold text-lg">{pr.exerciseName}</h5>
-                    <p className="text-sm text-muted-foreground">{new Date(pr.date).toLocaleDateString()}</p>
+                  <div className="truncate">
+                    <h5 className="font-bold text-sm md:text-lg truncate">{pr.exerciseName}</h5>
+                    <p className="text-xs md:text-sm text-muted-foreground">{new Date(pr.date).toLocaleDateString()}</p>
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-2xl font-black">{pr.weight}kg</p>
-                  <p className="text-sm text-muted-foreground">{pr.reps} reps</p>
+                <div className="text-right shrink-0">
+                  <p className="text-xl md:text-2xl font-black">{pr.weight}kg</p>
+                  <p className="text-xs md:text-sm text-muted-foreground">{pr.reps} reps</p>
                 </div>
               </div>
             ))}

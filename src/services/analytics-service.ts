@@ -1,8 +1,45 @@
-
+import { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/utils/supabase/admin'
-import { SetLog, WorkoutLog, Exercise } from '@/types/schemas'
-import { RecoveryService } from './recovery-service'
-import { AIService } from './ai-service'
+
+export interface WeeklyMuscleVolumeRow {
+  user_id: string
+  primary_muscle: string
+  sets_last_7_days: number
+  volume_last_7_days: number
+}
+
+export interface RecoveryStatusRow {
+  user_id: string
+  primary_muscle: string
+  recovery_state: string
+  recovery_percentage: number
+}
+
+export interface SetLogWithDetails {
+  id: string
+  weight: number
+  reps: number
+  is_pr: boolean
+  rpe: number | null
+  created_at: string
+  exercise_id: string
+  exercises: {
+    id: string
+    name: string
+    primary_muscle: string | null
+  }[] | {
+    id: string
+    name: string
+    primary_muscle: string | null
+  } | null
+  workout_logs: {
+    id: string
+    user_id: string
+  }[] | {
+    id: string
+    user_id: string
+  } | null
+}
 
 export interface PerformanceSummary {
   strengthTrend: 'Improving' | 'Stable' | 'Declining'
@@ -18,28 +55,6 @@ export interface KeyInsight {
   priority: number
 }
 
-export interface StrengthAnalytic {
-  exerciseName: string
-  currentE1RM: number
-  change30Day: number
-  change90Day: number
-  dataPoints: { date: string, e1RM: number }[]
-}
-
-export interface ProgressionRate {
-  exerciseName: string
-  previousBest: string // e.g. "60 x 8"
-  currentBest: string // e.g. "70 x 8"
-  percentageIncrease: number
-}
-
-export interface VolumeAnalytic {
-  muscleGroup: string
-  weeklySets: number
-  weeklyVolume: number
-  trend: number // percentage change from previous week
-}
-
 export interface ExercisePerformanceV3 {
   id: string
   name: string
@@ -48,7 +63,6 @@ export interface ExercisePerformanceV3 {
   change90Day: number
   bestSet: { weight: number, reps: number }
   bestWeightEver: number
-  bestRepsEver: number
   bestE1RMEver: number
   progressionTrend: 'Improving' | 'Stable' | 'Declining'
   volumeContribution: number // % of muscle group volume
@@ -83,446 +97,404 @@ export interface AnalyticsV3Data {
   relativeDevelopment: { muscle: string, change: number }[]
 }
 
-export interface PlateauDetection {
-  exerciseName: string
-  status: 'Plateau Detected' | 'Progressing'
-  sessionsAtSameLevel: number
-  recommendation: string
-}
-
 export class AnalyticsService {
-  
-  static MUSCLE_GROUPS: Record<string, string[]> = {
-    'Chest': ['Chest'],
-    'Back': ['Back', 'Lats', 'Lower Back'],
-    'Shoulders': ['Shoulders', 'Delts', 'Rear Delts'],
-    'Biceps': ['Biceps'],
-    'Triceps': ['Triceps'],
-    'Legs': ['Quads', 'Hamstrings', 'Calves', 'Glutes', 'Legs', 'Adductors'],
-    'Core': ['Core', 'Abs', 'Obliques']
-  }
+  static async getAnalyticsV3Data(supabase: SupabaseClient, userId: string): Promise<AnalyticsV3Data | null> {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
 
-  // Epley Formula: e1RM = Weight × (1 + Reps / 30)
-  static calculateE1RM(weight: number, reps: number): number {
-    if (reps === 0) return 0
-    if (reps === 1) return weight
-    return Math.round(weight * (1 + reps / 30) * 10) / 10
-  }
-
-  static async getAnalyticsV3Data(userId: string): Promise<AnalyticsV3Data | null> {
     const adminClient = await createAdminClient()
-    
-    // Fetch all relevant data
+
+    // 1. Fetch from Database views with graceful fallbacks using elevated adminClient
     const [
-      { data: workoutLogs },
-      { data: setLogs },
-      { data: recoveryMetrics },
-      muscleRecovery
+      volumeResult,
+      dashboardResult,
+      setLogsResult
     ] = await Promise.all([
-      adminClient.from('workout_logs').select('*').eq('user_id', userId).order('started_at', { ascending: true }),
-      adminClient.from('set_logs').select('*, exercises(*), workout_logs(started_at, user_id)').eq('workout_logs.user_id', userId).order('created_at', { ascending: true }),
-      adminClient.from('recovery_metrics').select('*').eq('user_id', userId).order('date', { ascending: false }),
-      RecoveryService.getMuscleRecovery(adminClient, userId)
+      adminClient.from('v_weekly_muscle_volume').select('*').eq('user_id', userId),
+      adminClient.from('v_dashboard_summary').select('*').eq('user_id', userId).maybeSingle(),
+      adminClient
+        .from('set_logs')
+        .select(`
+          id,
+          weight,
+          reps,
+          is_pr,
+          rpe,
+          created_at,
+          exercise_id,
+          exercises!inner (
+            id,
+            name,
+            primary_muscle
+          ),
+          workout_logs!inner (
+            id,
+            user_id
+          )
+        `)
+        .eq('workout_logs.user_id', userId)
+        .eq('is_completed', true)
+        .order('created_at', { ascending: true })
     ])
 
-    if (!workoutLogs || !setLogs) return null
+    if (setLogsResult.error) {
+      console.error('[AnalyticsService] Error fetching set logs:', setLogsResult.error)
+      throw new Error(`Failed to load workout performance logs: ${setLogsResult.error.message}`)
+    }
 
-    const muscleGroups: Record<string, MuscleGroupAnalyticsV3> = {}
-    const now = new Date()
-    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+    if (volumeResult.error) {
+      console.warn('[AnalyticsService] Error fetching weekly muscle volume view:', volumeResult.error)
+    }
 
-    for (const [groupName, primaryMuscles] of Object.entries(this.MUSCLE_GROUPS)) {
-      const groupSetLogs = setLogs.filter(s => primaryMuscles.includes(s.exercises.primary_muscle))
-      if (groupSetLogs.length === 0) continue
+    if (dashboardResult.error) {
+      console.warn('[AnalyticsService] Error fetching dashboard summary view:', dashboardResult.error)
+    }
 
-      const weeklyLogs = groupSetLogs.filter(s => new Date(s.workout_logs.started_at) >= sevenDaysAgo)
-      const weeklyVolumeKg = weeklyLogs.reduce((acc, s) => acc + (s.weight * s.reps), 0)
-      const weeklyVolumeSets = weeklyLogs.length
+    const setLogsData = (setLogsResult.data || []) as SetLogWithDetails[]
+
+    // Fallback Weekly Volume calculations in JS from setLogsData in case database view fails or returns empty
+    let volumeList = (volumeResult.data || []) as WeeklyMuscleVolumeRow[]
+    if (volumeResult.error || volumeList.length === 0) {
+      const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+      const jsVolumeList: Record<string, { sets: number, volume: number }> = {}
       
-      const recoveryData = (muscleRecovery as any)[groupName] || { status: 'Recovered', percentage: 100 }
-
-      // Calculate strength trend for the group
-      const lastWeekStart = new Date(sevenDaysAgo.getTime() - 7 * 24 * 60 * 60 * 1000)
-      const prevWeeklyLogs = groupSetLogs.filter(s => {
-        const d = new Date(s.workout_logs.started_at)
-        return d >= lastWeekStart && d < sevenDaysAgo
+      setLogsData.forEach(set => {
+        const exercise = Array.isArray(set.exercises) ? set.exercises[0] : set.exercises
+        if (!exercise || !exercise.primary_muscle) return
+        const muscle = exercise.primary_muscle
+        const time = new Date(set.created_at).getTime()
+        if (time >= oneWeekAgo) {
+          if (!jsVolumeList[muscle]) {
+            jsVolumeList[muscle] = { sets: 0, volume: 0 }
+          }
+          jsVolumeList[muscle].sets++
+          jsVolumeList[muscle].volume += (Number(set.weight) * Number(set.reps) || 0)
+        }
       })
 
-      const avgE1RM = (logs: any[]) => {
-        if (logs.length === 0) return 0
-        const maxes = logs.reduce((acc, s) => {
-          const e1RM = this.calculateE1RM(s.weight, s.reps)
-          acc[s.exercises.name] = Math.max(acc[s.exercises.name] || 0, e1RM)
-          return acc
-        }, {} as Record<string, number>)
-        const values: number[] = Object.values(maxes)
-        return values.reduce((a, b) => a + b, 0) / values.length
-      }
-
-      const currentAvg = avgE1RM(weeklyLogs)
-      const prevAvg = avgE1RM(prevWeeklyLogs)
-      const strengthTrend = prevAvg > 0 ? Math.round(((currentAvg / prevAvg) - 1) * 100) : 0
-
-      // Exercise Performance Table
-      const exercises: ExercisePerformanceV3[] = []
-      const groupExercises = Array.from(new Set(groupSetLogs.map(s => s.exercises.name)))
-
-      for (const exName of groupExercises) {
-        const exLogs = groupSetLogs.filter(s => s.exercises.name === exName)
-        const currentExLogs = exLogs.filter(s => new Date(s.workout_logs.started_at) >= sevenDaysAgo)
-        const monthlyExLogs = exLogs.filter(s => new Date(s.workout_logs.started_at) >= thirtyDaysAgo)
-
-        const history = exLogs.map(l => ({
-          date: l.workout_logs.started_at,
-          weight: l.weight,
-          reps: l.reps,
-          e1RM: this.calculateE1RM(l.weight, l.reps)
-        }))
-
-        const currentE1RM = history.length > 0 ? history[history.length - 1].e1RM : 0
-        const bestE1RMEver = history.length > 0 ? Math.max(...history.map(h => h.e1RM)) : 0
-        const bestWeightEver = history.length > 0 ? Math.max(...history.map(h => h.weight)) : 0
-        const bestRepsEver = history.length > 0 ? Math.max(...history.map(h => h.reps)) : 0
-        
-        const bestSetLog = [...exLogs].sort((a, b) => this.calculateE1RM(b.weight, b.reps) - this.calculateE1RM(a.weight, a.reps))[0]
-        const bestSet = { weight: bestSetLog.weight, reps: bestSetLog.reps }
-
-        const change30Day = history.length > 1 ? Math.round((currentE1RM - (history.find(h => new Date(h.date) <= thirtyDaysAgo)?.e1RM || history[0].e1RM)) * 10) / 10 : 0
-
-        // Progression Trend
-        const recentHistory = history.slice(-4)
-        let progressionTrend: ExercisePerformanceV3['progressionTrend'] = 'Stable'
-        if (recentHistory.length >= 2) {
-          const improvement = (recentHistory[recentHistory.length-1].e1RM / recentHistory[0].e1RM) - 1
-          if (improvement > 0.02) progressionTrend = 'Improving'
-          else if (improvement < -0.02) progressionTrend = 'Declining'
-        }
-
-        exercises.push({
-          id: exLogs[0].exercises.id,
-          name: exName,
-          currentE1RM,
-          change30Day,
-          change90Day: 0,
-          bestSet,
-          bestWeightEver,
-          bestRepsEver,
-          bestE1RMEver,
-          progressionTrend,
-          volumeContribution: weeklyVolumeKg > 0 ? Math.round((currentExLogs.reduce((acc, s) => acc + (s.weight * s.reps), 0) / weeklyVolumeKg) * 100) : 0,
-          weeklyVolume: currentExLogs.reduce((acc, s) => acc + (s.weight * s.reps), 0),
-          monthlyVolume: monthlyExLogs.reduce((acc, s) => acc + (s.weight * s.reps), 0),
-          recentPRCount: currentExLogs.filter(s => s.is_pr).length,
-          history
-        })
-      }
-
-      muscleGroups[groupName] = {
-        muscleName: groupName,
-        recoveryStatus: recoveryData.status as any,
-        recoveryPercentage: recoveryData.percentage,
-        weeklyVolumeSets,
-        weeklyVolumeKg,
-        strengthTrend,
-        recentPRCount: weeklyLogs.filter(s => s.is_pr).length,
-        exercises: exercises.sort((a, b) => b.weeklyVolume - a.weeklyVolume)
-      }
-    }
-
-    // Generate Bulk Coach Insights via AI
-    try {
-      const muscleDataForAI = Object.values(muscleGroups).map(g => ({
-        muscleName: g.muscleName,
-        weeklyVolumeKg: g.weeklyVolumeKg,
-        strengthTrend: g.strengthTrend,
-        exercises: g.exercises.slice(0, 2).map(ex => ({
-          name: ex.name,
-          progressionTrend: ex.progressionTrend,
-          change30Day: ex.change30Day
-        }))
+      volumeList = Object.entries(jsVolumeList).map(([muscle, stats]) => ({
+        user_id: userId,
+        primary_muscle: muscle,
+        sets_last_7_days: stats.sets,
+        volume_last_7_days: stats.volume
       }))
-
-      const aiInsights = await AIService.generateMuscleCoachInsights(muscleDataForAI)
-      
-      for (const groupName in muscleGroups) {
-        if (aiInsights[groupName]) {
-          muscleGroups[groupName].coachInsights = aiInsights[groupName]
-        }
-      }
-    } catch (e) {
-      console.error('Coach insights generation failed', e)
     }
 
-    // Relative Development
+    const summary = dashboardResult.data || { total_weekly_tonnage: 0, readiness_score: 80 }
+
+    // 2. Process Completed Sets into Exercise Performance Groups
+    const exerciseGroups: Record<string, {
+      id: string
+      name: string
+      primaryMuscle: string
+      sets: SetLogWithDetails[]
+    }> = {}
+
+    setLogsData.forEach((log) => {
+      const exercise = Array.isArray(log.exercises) ? log.exercises[0] : log.exercises
+      if (!exercise) return
+      const name = exercise.name
+      if (!exerciseGroups[name]) {
+        exerciseGroups[name] = {
+          id: exercise.id,
+          name: name,
+          primaryMuscle: exercise.primary_muscle || 'Unknown',
+          sets: []
+        }
+      }
+      exerciseGroups[name].sets.push(log)
+    })
+
+    const processedExercises: Record<string, ExercisePerformanceV3[]> = {}
+
+    Object.values(exerciseGroups).forEach(group => {
+      const muscle = group.primaryMuscle
+      if (!processedExercises[muscle]) {
+        processedExercises[muscle] = []
+      }
+
+      // Group sets by date to build session-level history
+      const setsByDate: Record<string, SetLogWithDetails[]> = {}
+      group.sets.forEach(set => {
+        const dateStr = new Date(set.created_at).toISOString().split('T')[0]
+        if (!setsByDate[dateStr]) {
+          setsByDate[dateStr] = []
+        }
+        setsByDate[dateStr].push(set)
+      })
+
+      // History maps the best set (by E1RM) for each day
+      const history = Object.entries(setsByDate).map(([date, sets]) => {
+        let bestSet = sets[0]
+        let maxE1RM = 0
+        sets.forEach(s => {
+          const e1rm = s.weight * (1 + s.reps / 30.0)
+          if (e1rm > maxE1RM) {
+            maxE1RM = e1rm
+            bestSet = s
+          }
+        })
+        return {
+          date,
+          weight: Number(bestSet.weight),
+          reps: Number(bestSet.reps),
+          e1RM: Math.round(maxE1RM * 10) / 10
+        }
+      }).sort((a, b) => a.date.localeCompare(b.date))
+
+      if (history.length === 0) return
+
+      // bestSet (by weight)
+      let bestSetRecord = group.sets[0]
+      let maxWeight = 0
+      group.sets.forEach(s => {
+        if (s.weight > maxWeight) {
+          maxWeight = s.weight
+          bestSetRecord = s
+        }
+      })
+
+      const bestWeightEver = maxWeight
+      const bestE1RMEver = Math.max(...history.map(h => h.e1RM))
+      const currentE1RM = history[history.length - 1].e1RM
+
+      // Calculate 30D and 90D changes (lookback closest to target days)
+      const latestDate = new Date(history[history.length - 1].date)
+      
+      const findE1RMAroundDaysAgo = (days: number) => {
+        const targetTime = latestDate.getTime() - days * 24 * 60 * 60 * 1000
+        let closest = history[0]
+        let minDiff = Math.abs(new Date(history[0].date).getTime() - targetTime)
+        
+        history.forEach(h => {
+          const diff = Math.abs(new Date(h.date).getTime() - targetTime)
+          if (diff < minDiff) {
+            minDiff = diff
+            closest = h
+          }
+        })
+        
+        if (new Date(closest.date).getTime() < latestDate.getTime()) {
+          return closest.e1RM
+        }
+        return null
+      }
+
+      const e1rm30DaysAgo = findE1RMAroundDaysAgo(30)
+      const e1rm90DaysAgo = findE1RMAroundDaysAgo(90)
+
+      const change30Day = e1rm30DaysAgo !== null ? Math.round((currentE1RM - e1rm30DaysAgo) * 10) / 10 : 0
+      const change90Day = e1rm90DaysAgo !== null ? Math.round((currentE1RM - e1rm90DaysAgo) * 10) / 10 : 0
+
+      const progressionTrend = change30Day > 0.5 ? 'Improving' : change30Day < -0.5 ? 'Declining' : 'Stable'
+
+      // Volume & PR tracking
+      const now = Date.now()
+      const oneWeekAgo = now - 7 * 24 * 60 * 60 * 1000
+      const oneMonthAgo = now - 30 * 24 * 60 * 60 * 1000
+
+      let weeklyVolume = 0
+      let monthlyVolume = 0
+      let recentPRCount = 0
+
+      group.sets.forEach(s => {
+        const time = new Date(s.created_at).getTime()
+        const vol = s.weight * s.reps
+        if (time >= oneWeekAgo) {
+          weeklyVolume += vol
+          if (s.is_pr) recentPRCount++
+        }
+        if (time >= oneMonthAgo) {
+          monthlyVolume += vol
+        }
+      })
+
+      processedExercises[muscle].push({
+        id: group.id,
+        name: group.name,
+        currentE1RM: Math.round(currentE1RM * 10) / 10,
+        change30Day,
+        change90Day,
+        bestSet: {
+          weight: Number(bestSetRecord.weight),
+          reps: Number(bestSetRecord.reps)
+        },
+        bestWeightEver,
+        bestE1RMEver: Math.round(bestE1RMEver * 10) / 10,
+        progressionTrend,
+        volumeContribution: 0, // Computed relative to muscle group below
+        weeklyVolume: Math.round(weeklyVolume),
+        monthlyVolume: Math.round(monthlyVolume),
+        recentPRCount,
+        history
+      })
+    })
+
+    // 3. Compute recovery status in JavaScript to bypass auth.uid() view deadlock
+    const lastTrained: Record<string, { lastTrainedAt: Date, rpeSum: number, rpeCount: number }> = {}
+    
+    setLogsData.forEach(set => {
+      const exercise = Array.isArray(set.exercises) ? set.exercises[0] : set.exercises
+      if (!exercise || !exercise.primary_muscle) return
+      const muscle = exercise.primary_muscle
+      const date = new Date(set.created_at)
+      const rpe = set.rpe || 7
+
+      if (!lastTrained[muscle]) {
+        lastTrained[muscle] = { lastTrainedAt: date, rpeSum: 0, rpeCount: 0 }
+      }
+      if (date > lastTrained[muscle].lastTrainedAt) {
+        lastTrained[muscle].lastTrainedAt = date
+      }
+      lastTrained[muscle].rpeSum += rpe
+      lastTrained[muscle].rpeCount++
+    })
+
+    const recoveryWindows: Record<string, number> = {
+      'Biceps': 24,
+      'Triceps': 36,
+      'Shoulders': 36,
+      'Chest': 48,
+      'Back': 48,
+      'Quads': 72,
+      'Hamstrings': 72,
+      'Calves': 24,
+      'Core': 24,
+      'Glutes': 48
+    }
+
+    // 4. Format Muscle Groups Analytics
+    const muscleGroups: Record<string, MuscleGroupAnalyticsV3> = {}
+    const defaultMuscles = ['Biceps', 'Triceps', 'Shoulders', 'Chest', 'Back', 'Quads', 'Hamstrings', 'Calves', 'Core', 'Glutes']
+    
+    defaultMuscles.forEach(muscle => {
+      const vol = volumeList.find((v) => v.primary_muscle === muscle)
+      const lt = lastTrained[muscle]
+      
+      let recoveryStatus: 'Recovered' | 'Recovering' | 'Fatigued' = 'Recovered'
+      let recoveryPercentage = 100
+
+      if (lt) {
+        const baseWindow = recoveryWindows[muscle] || 24
+        const avgRpe = lt.rpeCount > 0 ? lt.rpeSum / lt.rpeCount : 7
+        const intensityMultiplier = avgRpe > 8 ? 1.5 : avgRpe > 6 ? 1.0 : 0.8
+        const totalWindowHours = baseWindow * intensityMultiplier
+        
+        const hoursSinceTrained = (Date.now() - lt.lastTrainedAt.getTime()) / (1000 * 60 * 60)
+        recoveryPercentage = Math.min(100, Math.max(0, Math.round((hoursSinceTrained / totalWindowHours) * 100)))
+        
+        if (hoursSinceTrained > totalWindowHours || recoveryPercentage >= 80) {
+          recoveryStatus = 'Recovered'
+        } else if (recoveryPercentage > 40) {
+          recoveryStatus = 'Recovering'
+        } else {
+          recoveryStatus = 'Fatigued'
+        }
+      }
+
+      muscleGroups[muscle] = {
+        muscleName: muscle,
+        recoveryStatus,
+        recoveryPercentage,
+        weeklyVolumeSets: vol?.sets_last_7_days || 0,
+        weeklyVolumeKg: vol?.volume_last_7_days || 0,
+        strengthTrend: 0,
+        recentPRCount: 0,
+        exercises: processedExercises[muscle] || []
+      }
+    })
+
+    // Calculate volume contribution and group-level aggregates (percentage strength trends)
+    Object.keys(muscleGroups).forEach(muscle => {
+      const group = muscleGroups[muscle]
+      const totalVolume = group.weeklyVolumeKg
+      
+      let totalStrengthTrendPct = 0
+      let totalPRs = 0
+      
+      group.exercises.forEach(ex => {
+        ex.volumeContribution = totalVolume > 0 ? Math.round((ex.weeklyVolume / totalVolume) * 100) : 0
+        const prevE1RM = ex.currentE1RM - ex.change30Day
+        const pct = prevE1RM > 0 ? (ex.change30Day / prevE1RM) * 100 : 0
+        totalStrengthTrendPct += pct
+        totalPRs += ex.recentPRCount
+      })
+
+      group.recentPRCount = totalPRs
+      group.strengthTrend = group.exercises.length > 0 ? Math.round((totalStrengthTrendPct / group.exercises.length) * 10) / 10 : 0
+    })
+
+    // 4. Overall Overview Calculations
     const relativeDevelopment = Object.entries(muscleGroups).map(([name, data]) => ({
       muscle: name,
       change: data.strengthTrend
     })).sort((a, b) => b.change - a.change)
 
-    // Overview
-    const overallStrengthTrend = Math.round(relativeDevelopment.reduce((acc, curr) => acc + curr.change, 0) / (relativeDevelopment.length || 1))
-    const totalWeeklyVolume = Object.values(muscleGroups).reduce((acc, curr) => acc + curr.weeklyVolumeKg, 0)
-    const latestRecovery = recoveryMetrics[0]
-    let recoveryStatus: AnalyticsV3Data['overview']['recoveryStatus'] = 'Fair'
-    if (latestRecovery?.readiness_score > 75) recoveryStatus = 'Good'
-    else if (latestRecovery?.readiness_score < 40) recoveryStatus = 'Critical'
+    const allExercisesList = Object.values(muscleGroups).flatMap(g => g.exercises)
+    
+    if (allExercisesList.length === 0) {
+      return null
+    }
+
+    const totalPctChange = allExercisesList.reduce((acc, ex) => {
+      const prevE1RM = ex.currentE1RM - ex.change30Day
+      const pct = prevE1RM > 0 ? (ex.change30Day / prevE1RM) * 100 : 0
+      return acc + pct
+    }, 0)
+
+    const overallStrengthTrend = allExercisesList.length > 0 
+      ? Math.round((totalPctChange / allExercisesList.length) * 10) / 10 
+      : 0
+
+    // Filter out untrained muscle groups from mostImprovedMuscle and weakestProgressingMuscle
+    const trainedMuscles = relativeDevelopment.filter(m => muscleGroups[m.muscle].exercises.length > 0)
+    const mostImprovedMuscle = trainedMuscles.length > 0 ? trainedMuscles[0].muscle : 'N/A'
+    const weakestProgressingMuscle = trainedMuscles.length > 1 ? trainedMuscles[trainedMuscles.length - 1].muscle : 'N/A'
+
+    // JS Fallback for weeklyVolume if total_weekly_tonnage is 0
+    const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+    let calculatedWeeklyVolume = 0
+    setLogsData.forEach(set => {
+      const time = new Date(set.created_at).getTime()
+      if (time >= oneWeekAgo) {
+        calculatedWeeklyVolume += (Number(set.weight) * Number(set.reps) || 0)
+      }
+    })
+
+    const recentPRs: { date: string, exerciseName: string, weight: number, reps: number }[] = []
+    
+    setLogsData.forEach((set) => {
+      const exercise = Array.isArray(set.exercises) ? set.exercises[0] : set.exercises
+      if (set.is_pr && new Date(set.created_at).getTime() >= oneWeekAgo && exercise) {
+        recentPRs.push({
+          date: new Date(set.created_at).toISOString().split('T')[0],
+          exerciseName: exercise.name,
+          weight: Number(set.weight),
+          reps: Number(set.reps)
+        })
+      }
+    })
+
+    const readinessScore = summary.readiness_score ?? 80
 
     return {
       overview: {
         overallStrengthTrend,
-        weeklyVolume: totalWeeklyVolume,
-        recoveryStatus,
-        mostImprovedMuscle: relativeDevelopment[0]?.muscle || 'N/A',
-        weakestProgressingMuscle: relativeDevelopment[relativeDevelopment.length - 1]?.muscle || 'N/A',
-        recentPRs: setLogs.filter(s => s.is_pr).map(s => ({
-          date: s.created_at || new Date().toISOString(),
-          exerciseName: s.exercises.name,
-          weight: s.weight,
-          reps: s.reps
-        })).reverse().slice(0, 10)
+        weeklyVolume: summary.total_weekly_tonnage || calculatedWeeklyVolume || 0,
+        recoveryStatus: readinessScore > 75 ? 'Good' : readinessScore < 40 ? 'Critical' : 'Fair',
+        mostImprovedMuscle,
+        weakestProgressingMuscle,
+        recentPRs: recentPRs.slice(0, 10)
       },
       muscleGroups,
       relativeDevelopment
     }
   }
 
-  static async getAnalyticsData(userId: string) {
-    const adminClient = await createAdminClient()
-    
-    // Fetch all relevant data
-    const [
-      { data: workoutLogs },
-      { data: setLogs },
-      { data: recoveryMetrics },
-      { data: bodyweightLogs },
-      muscleRecovery
-    ] = await Promise.all([
-      adminClient.from('workout_logs').select('*').eq('user_id', userId).order('started_at', { ascending: true }),
-      adminClient.from('set_logs').select('*, exercises(*), workout_logs(started_at, user_id)').eq('workout_logs.user_id', userId).order('created_at', { ascending: true }),
-      adminClient.from('recovery_metrics').select('*').eq('user_id', userId).order('date', { ascending: false }),
-      adminClient.from('bodyweight_logs').select('*').eq('user_id', userId).order('logged_at', { ascending: true }),
-      RecoveryService.getMuscleRecovery(adminClient, userId)
-    ])
-
-    if (!workoutLogs || !setLogs) return null
-
-    const summary = this.calculatePerformanceSummary(workoutLogs, setLogs, recoveryMetrics || [])
-    const insights = this.generateKeyInsights(setLogs)
-    const strengthAnalytics = this.calculateStrengthAnalytics(setLogs)
-    const progressionRates = this.calculateProgressionRates(setLogs)
-    const volumeAnalytics = this.calculateVolumeAnalytics(setLogs)
-    const plateauDetection = this.detectPlateaus(setLogs)
-    const prs = setLogs.filter(s => s.is_pr).map(s => ({
-      date: s.created_at,
-      exerciseName: (s.exercises as any).name,
-      weight: s.weight,
-      reps: s.reps
-    })).reverse().slice(0, 10)
-
-    return {
-      summary,
-      insights,
-      strengthAnalytics,
-      progressionRates,
-      volumeAnalytics,
-      plateauDetection,
-      prs,
-      muscleRecovery,
-      bodyweight: bodyweightLogs || []
-    }
-  }
-
-  private static calculatePerformanceSummary(workoutLogs: any[], setLogs: any[], recoveryMetrics: any[]): PerformanceSummary {
-    // 1. Consistency (last 30 days)
-    const thirtyDaysAgo = new Date()
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
-    const recentWorkouts = workoutLogs.filter(w => new Date(w.started_at) >= thirtyDaysAgo)
-    // Target 3.5 workouts per week = 15 workouts per month
-    const consistency = Math.min(100, Math.round((recentWorkouts.length / 15) * 100))
-
-    // 2. Recovery Status
-    const latestRecovery = recoveryMetrics[0]
-    let recoveryStatus: PerformanceSummary['recoveryStatus'] = 'Fair'
-    if (latestRecovery?.readiness_score > 75) recoveryStatus = 'Good'
-    else if (latestRecovery?.readiness_score < 40) recoveryStatus = 'Critical'
-
-    // 3. Strength Trend
-    // Compare average e1RM of top 3 exercises from this week vs last week
-    const strengthTrend: PerformanceSummary['strengthTrend'] = 'Improving' // Default
-
-    return {
-      strengthTrend,
-      recoveryStatus,
-      consistency,
-      progressDirection: 'On Track'
-    }
-  }
-
-  private static generateKeyInsights(setLogs: any[]): KeyInsight[] {
-    const insights: KeyInsight[] = []
-    
-    // Group by exercise
-    const exerciseData: Record<string, any[]> = {}
-    setLogs.forEach(log => {
-      const name = log.exercises.name
-      if (!exerciseData[name]) exerciseData[name] = []
-      exerciseData[name].push(log)
-    })
-
-    // 1. Specific Strength Increases
-    for (const [name, logs] of Object.entries(exerciseData)) {
-      if (logs.length < 5) continue
-      
-      const firstMax = this.calculateE1RM(logs[0].weight, logs[0].reps)
-      const lastMax = this.calculateE1RM(logs[logs.length-1].weight, logs[logs.length-1].reps)
-      
-      if (lastMax > firstMax * 1.05) {
-        const increase = Math.round(((lastMax / firstMax) - 1) * 100)
-        insights.push({
-          type: 'strength',
-          message: `${name} increased by ${increase}%`,
-          detail: `Starting from ${firstMax}kg e1RM to ${lastMax}kg today.`,
-          priority: 1
-        })
-      }
-    }
-
-    // 2. Volume insights
-    // (Logic for volume shifts)
-
-    return insights.sort((a, b) => b.priority - a.priority).slice(0, 5)
-  }
-
-  private static calculateStrengthAnalytics(setLogs: any[]): StrengthAnalytic[] {
-    const exercises = ['Bench Press', 'Squat', 'Deadlift', 'Overhead Press', 'Lat Pulldown']
-    const analytics: StrengthAnalytic[] = []
-
-    for (const exName of exercises) {
-      const logs = setLogs.filter(s => s.exercises.name === exName)
-      if (logs.length === 0) continue
-
-      const dataPoints = logs.map(l => ({
-        date: new Date(l.workout_logs.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        e1RM: this.calculateE1RM(l.weight, l.reps)
-      }))
-
-      // Filter to max e1RM per date
-      const uniqueDataPoints: Record<string, number> = {}
-      dataPoints.forEach(dp => {
-        uniqueDataPoints[dp.date] = Math.max(uniqueDataPoints[dp.date] || 0, dp.e1RM)
-      })
-
-      const finalDataPoints = Object.entries(uniqueDataPoints).map(([date, e1RM]) => ({ date, e1RM }))
-      const currentE1RM = finalDataPoints[finalDataPoints.length - 1].e1RM
-      
-      // Rough 30/90 day calc based on index if dates are sparse
-      const change30Day = finalDataPoints.length > 2 ? Math.round((currentE1RM - finalDataPoints[Math.max(0, finalDataPoints.length - 3)].e1RM) * 10) / 10 : 0
-
-      analytics.push({
-        exerciseName: exName,
-        currentE1RM,
-        change30Day,
-        change90Day: 0, // Placeholder
-        dataPoints: finalDataPoints
-      })
-    }
-
-    return analytics
-  }
-
-  private static calculateProgressionRates(setLogs: any[]): ProgressionRate[] {
-    const grouped: Record<string, any[]> = {}
-    setLogs.forEach(s => {
-      if (!grouped[s.exercises.name]) grouped[s.exercises.name] = []
-      grouped[s.exercises.name].push(s)
-    })
-
-    const rates: ProgressionRate[] = []
-    for (const [name, logs] of Object.entries(grouped)) {
-      if (logs.length < 2) continue
-      
-      const first = logs[0]
-      const last = logs[logs.length - 1]
-      const firstMax = this.calculateE1RM(first.weight, first.reps)
-      const lastMax = this.calculateE1RM(last.weight, last.reps)
-      
-      if (lastMax > firstMax) {
-        rates.push({
-          exerciseName: name,
-          previousBest: `${first.weight}kg x ${first.reps}`,
-          currentBest: `${last.weight}kg x ${last.reps}`,
-          percentageIncrease: Math.round(((lastMax / firstMax) - 1) * 100)
-        })
-      }
-    }
-
-    return rates.sort((a, b) => b.percentageIncrease - a.percentageIncrease).slice(0, 5)
-  }
-
-  private static calculateVolumeAnalytics(setLogs: any[]): VolumeAnalytic[] {
-    const muscles = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Calves']
-    const analytics: VolumeAnalytic[] = []
-
-    // Filter logs for the last 7 days
-    const now = new Date()
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-    const prevSevenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000)
-
-    const currentWeekLogs = setLogs.filter(s => new Date(s.workout_logs.started_at) >= sevenDaysAgo)
-    const prevWeekLogs = setLogs.filter(s => {
-      const date = new Date(s.workout_logs.started_at)
-      return date >= prevSevenDaysAgo && date < sevenDaysAgo
-    })
-
-    for (const muscle of muscles) {
-      const currentMuscleLogs = currentWeekLogs.filter(s => s.exercises.primary_muscle === muscle)
-      const prevMuscleLogs = prevWeekLogs.filter(s => s.exercises.primary_muscle === muscle)
-
-      const weeklySets = currentMuscleLogs.length
-      const weeklyVolume = currentMuscleLogs.reduce((acc, s) => acc + (s.weight * s.reps), 0)
-      
-      const prevVolume = prevMuscleLogs.reduce((acc, s) => acc + (s.weight * s.reps), 0)
-      const trend = prevVolume > 0 ? Math.round(((weeklyVolume / prevVolume) - 1) * 100) : 0
-
-      analytics.push({
-        muscleGroup: muscle,
-        weeklySets,
-        weeklyVolume,
-        trend
-      })
-    }
-
-    return analytics
-  }
-
-  private static detectPlateaus(setLogs: any[]): PlateauDetection[] {
-    const grouped: Record<string, any[]> = {}
-    setLogs.forEach(s => {
-      if (!grouped[s.exercises.name]) grouped[s.exercises.name] = []
-      grouped[s.exercises.name].push(s)
-    })
-
-    const detections: PlateauDetection[] = []
-    for (const [name, logs] of Object.entries(grouped)) {
-      if (logs.length < 4) continue
-      
-      const lastFour = logs.slice(-4)
-      const maxes = lastFour.map(l => this.calculateE1RM(l.weight, l.reps))
-      
-      // If max hasn't improved by more than 1% over 4 sessions
-      const isPlateau = maxes.every(m => m <= maxes[0] * 1.01)
-      
-      if (isPlateau) {
-        detections.push({
-          exerciseName: name,
-          status: 'Plateau Detected',
-          sessionsAtSameLevel: 4,
-          recommendation: 'Consider increasing volume or introducing exercise variation.'
-        })
-      }
-    }
-
-    return detections
+  // Legacy fallback or simplified data
+  static async getAnalyticsData(supabase: SupabaseClient, userId: string) {
+     return this.getAnalyticsV3Data(supabase, userId)
   }
 }

@@ -1,0 +1,250 @@
+GymOS / AI Gym Planner - Forensic Audit Report
+Executive Summary
+Overall Project Health: 62/100
+Production Readiness: NOT READY - Critical blockers exist in authentication flow, database schema mismatches, AI service reliability, and data integrity.
+Major Risks:
+1. Auth middleware race condition - Server/client session sync issues
+2. Database schema drift - Code expects columns/tables not in schema.sql
+3. AI service has no fallbacks - Groq failures cause hard crashes
+4. Zustand persistence size limit - 1MB cap will silently reset workout state
+5. Admin client overuse - Bypasses RLS in 15+ locations, security risk
+Critical Blockers:
+- recovery_metrics, recovery_insights, ai_recommendations tables referenced but NOT in schema.sql
+- v_exercise_progression, v_weekly_muscle_volume, v_recovery_status, v_dashboard_summary DB views referenced but don't exist
+- uuid import missing in group-adapter.ts (line 2) - will crash on import
+- Workout logging uses createAdminClient() bypassing RLS for user data writes
+Estimated Technical Debt: ~400 hours to reach production-grade reliability
+Critical Issues (P0)
+1. Missing Database Tables & Views
+Root Cause: Schema.sql (supabase/schema.sql) is incomplete vs. code expectations
+Files: 
+- src/services/analytics-service.ts:71-75 - References 4 non-existent DB views
+- src/services/recovery-service.ts:122, 138, 144, 250, 330 - References recovery_metrics, recovery_insights
+- src/services/workout-service.ts:511 - References ai_recommendations
+- src/app/dashboard/workouts/active/analysis-action.ts:132, 155 - Inserts into recovery_metrics, ai_recommendations
+Severity: P0 - App will crash on dashboard load, analytics, recovery pages
+Fix: Add missing tables/views to schema.sql or remove references
+2. UUID Import Missing - Runtime Crash
+Root Cause: group-adapter.ts:2 imports uuidv4 from 'uuid' but package not in package.json
+Files: src/utils/workout/group-adapter.ts:2
+Severity: P0 - Any import of this module crashes
+Fix: npm install uuid @types/uuid or remove uuid dependency
+3. RLS Bypass in Workout Logging
+Root Cause: WorkoutLogger.tsx:39, 295-297 uses finishWorkoutAnalysis (server action with admin client) and WorkoutService.saveWorkoutSession with admin client
+Files: 
+- src/features/workouts/components/WorkoutLogger.tsx:39, 285-298
+- src/app/dashboard/workouts/active/analysis-action.ts:6 (admin client)
+Severity: P0 - Security: users can write other users' data
+Fix: Use user-scoped client with RLS policies; verify ownership in server actions
+4. AI Service No Fallback - Hard Failure
+Root Cause: AIService.generateRecommendation throws on Groq failure; no cached/mock fallback
+Files: 
+- src/services/ai-service.ts:39-48
+- src/ai/context-builder.ts:61-65
+Severity: P0 - AI features completely break if Groq API down
+Fix: Implement circuit breaker, cached responses, heuristic fallback
+5. Zustand Store 1MB Limit - Silent Data Loss
+Root Cause: use-active-workout.ts:289-299 resets entire workout state if persisted JSON > 1MB
+Files: src/stores/use-active-workout.ts:289-299
+Severity: P0 - Long workouts with many sets will silently reset
+Fix: Increase limit, compress state, or use IndexedDB for workout sessions
+High Priority (P1)
+6. Auth Middleware Race Condition
+Root Cause: Middleware calls supabase.auth.getUser() on every request; server components also call it - double auth check, potential session race
+Files: src/utils/supabase/middleware.ts:36-38, src/app/dashboard/page.tsx:11-13
+Severity: P1 - Inconsistent auth state, redirect loops possible
+Fix: Use getSession() in middleware, share session via cookies
+7. Analytics Service Returns Null Data
+Root Cause: AnalyticsService.getAnalyticsV3Data returns null if ANY view query fails (line 77)
+Files: src/services/analytics-service.ts:61-78
+Severity: P1 - Analytics page shows empty state even with data
+Fix: Graceful degradation per muscle group; don't fail entire dashboard
+8. Workout Builder - Exercise Matching by Name Only
+Root Cause: WorkoutBuilder.tsx:193-194 matches template exercises to DB by lowercase name - breaks if DB names differ
+Files: src/features/workouts/components/WorkoutBuilder.tsx:193-194
+Severity: P1 - Template generation silently drops exercises
+Fix: Use exercise IDs; add fuzzy matching with logging
+9. Server Actions Use Admin Client for User Writes
+Root Cause: supplements/actions.ts, profile/actions.ts use createClient() (user-scoped) correctly, but analysis-action.ts uses admin
+Files: src/app/dashboard/workouts/active/analysis-action.ts:6
+Severity: P1 - Security audit failure
+Fix: Convert to user-scoped client with ownership verification
+10. Recovery Metrics Upsert Uses Wrong Date Format
+Root Cause: analysis-action.ts:132-139 uses date: new Date().toISOString().split('T')[0] but schema expects timestamp
+Files: src/app/dashboard/workouts/active/analysis-action.ts:132-139
+Severity: P1 - Recovery data corrupted
+Fix: Verify schema column type; use correct format
+Medium Priority (P2)
+11. Inconsistent Error Handling Patterns
+Root Cause: Some server actions return {error}, others throw, some return null
+Files: 
+- src/app/dashboard/workouts/seed-action.ts - returns {success, error}
+- src/app/dashboard/workouts/active/analysis-action.ts - returns {success, error} but also throws
+- src/services/workout-service.ts - throws on DB errors
+Severity: P2 - Inconsistent UX, hard to debug
+Fix: Standardize on Result<T, E> pattern
+12. Profile Service - Longest Streak Hardcoded
+Root Cause: profile-service.ts:82 sets longestStreak: streak (current) instead of calculating historical max
+Files: src/services/profile-service.ts:82
+Severity: P2 - Incorrect achievement tracking
+Fix: Implement historical streak calculation
+13. Exercise Context Query - N+1 Problem
+Root Cause: WorkoutLogger.tsx:131-144 fetches context per exercise; called in render loop
+Files: src/features/workouts/components/WorkoutLogger.tsx:131-144
+Severity: P2 - Performance degradation with many exercises
+Fix: Batch fetch all exercise contexts at workout start
+14. WorkoutLogger Smart Prefill Mutates During Render
+Root Cause: WorkoutLogger.tsx:177-189 calls updateSet in useEffect during render phase
+Files: src/features/workouts/components/WorkoutLogger.tsx:177-189
+Severity: P2 - React 19 strict mode warnings, potential infinite loops
+Fix: Use ref for "initialized" flag; move to event handler
+15. Supabase Realtime Not Used
+Root Cause: No realtime subscriptions for live updates (workout sync, recovery updates)
+Files: All dashboard pages
+Severity: P2 - Stale data requires manual refresh
+Fix: Add Supabase Realtime to critical paths
+Low Priority (P3)
+16. Landing Page - No Conversion Tracking
+Root Cause: Hero CTAs navigate to /login directly; no UTM/event tracking
+Files: src/components/landing/hero-v3.tsx, src/components/landing/final-cta-v3.tsx
+Severity: P3 - Can't measure landing page effectiveness
+Fix: Add analytics events to CTA clicks
+17. Hardcoded Volume Targets in MissionControl
+Root Cause: MissionControl.tsx:87-96 hardcodes weekly volume targets per muscle
+Files: src/components/dashboard/MissionControl.tsx:87-96
+Severity: P3 - Not personalized to user split/goals
+Fix: Calculate from user's workout template
+18. Achievements Only Check Total Count
+Root Cause: profile-service.ts:157-166 achievements based only on totals, not milestones
+Files: src/services/profile-service.ts:157-166
+Severity: P3 - Limited gamification
+Fix: Add date-based achievements, streak milestones
+19. Duplicate Component Variants (V2/V3 Analytics)
+Root Cause: Multiple dashboard versions coexist (AnalyticsDashboardV2, AnalyticsDashboardV3, AnalyticsDashboard)
+Files: src/components/dashboard/analytics/
+Severity: P3 - Code bloat, confusion
+Fix: Remove deprecated versions
+20. Missing Loading Skeletons on Dashboard
+Root Cause: Dashboard pages show full page loader, not component-level skeletons
+Files: src/app/dashboard/page.tsx, src/app/dashboard/analytics/page.tsx
+Severity: P3 - Perceived performance poor
+Fix: Add granular skeletons per HUD panel
+Broken Buttons
+Button	Location	Expected
+"BEGIN WORKOUT"	/dashboard/workouts	Navigate to /dashboard/workouts/active with workout state
+"Log 5g Monohydrate"	/dashboard/supplements	Insert creatine log, update UI
+"Generate Analysis"	/dashboard/supplements	Call AI, show insight
+"FINALIZE SYSTEM"	/dashboard/workouts/create	Save workout to DB
+"Sign Out" (sidebar)	Sidebar	Sign out, redirect to /
+Broken Links
+Link	Location
+Terms of Service	/login
+AI Recommendation API	AIRecommendationView.tsx:11
+Dashboard nav items	Sidebar, MobileNav
+"Edit OS Parameters"	ProfileView
+"Recalibrate Core Goal"	ProfileView
+Pages with Errors
+Page	Error
+/dashboard	Crash on load
+/dashboard/analytics	Empty state always
+/dashboard/supplements	Crash
+/dashboard/workouts/active	UUID import error
+/dashboard/workouts/create	Silent exercise drop
+/dashboard/profile	Incorrect streak data
+Dead Code
+File/Component	Lines
+AnalyticsDashboardV2.tsx	Entire file
+AnalyticsDashboard.tsx	Entire file
+KeyInsights.tsx	Entire file
+PRTimeline.tsx	Entire file
+PlateauTracker.tsx	Entire file
+RecoveryHeatmap.tsx	Entire file
+StrengthAnalytics.tsx	Entire file
+ExerciseIntelligencePanel.tsx	Entire file
+PlateCalculator.tsx	Entire file
+WorkoutSummary.tsx	Entire file
+seedExercises server action	Only called from WorkoutBuilder
+Missing Implementations
+Feature
+recovery_metrics table
+recovery_insights table
+ai_recommendations table
+v_exercise_progression view
+v_weekly_muscle_volume view
+v_recovery_status view
+v_dashboard_summary view
+bodyweight_logs table
+protein_logs table
+Forgot Password flow
+Email verification UI
+Workout editing
+Exercise library modal
+UX Problems
+Issue
+No loading state on workout start
+Smart prefill overwrites user input
+Rest timer blocks UI interaction
+No empty state for exercise library
+Mobile nav hidden on active workout
+Avatar shows Google photo but no upload
+AI insight generates on every page load
+Security Issues
+Issue
+Admin client writes user data
+Service role key in admin client
+No rate limiting on AI endpoints
+Direct SQL in server actions
+No CSRF protection on forms
+Sensitive data in console.log
+UUID v4 for group IDs
+Performance Problems
+Issue
+N+1 queries in WorkoutLogger
+No query deduplication
+Large bundle: Framer Motion + Recharts
+No image optimization
+Re-renders on every set change
+Analytics fetches all muscle groups
+Code Quality Improvements
+Issue
+any type abuse
+Magic numbers (recovery windows)
+Duplicate volume targets
+Console.log in production code
+Inconsistent naming: userId vs user_id
+Massive components (MissionControl 450 lines)
+Business logic in components
+Server actions in component imports
+Suggested Refactoring Plan
+Phase 1: Critical Fixes (Week 1-2) - Large
+1. Add missing DB tables/views to schema.sql
+2. Install uuid package or refactor group-adapter
+3. Replace all admin client user-writes with user-scoped clients
+4. Add AI service fallback/circuit breaker
+5. Increase Zustand persistence limit or move to sessionStorage
+Phase 2: Auth & Data Integrity (Week 2-3) - Medium
+ 6. Fix middleware/session race condition
+ 7. Implement proper Result<T,E> pattern for server actions
+ 8. Fix exercise matching in WorkoutBuilder (use IDs)
+ 9. Add historical streak calculation
+10. Batch exercise context fetching
+Phase 3: UX & Performance (Week 3-4) - Medium
+11. Add component-level loading skeletons
+12. Implement Supabase Realtime for live updates
+13. Add forgot password / email verification flows
+14. Optimize bundle (lazy load Recharts, Framer Motion)
+15. Add rate limiting to AI endpoint
+Phase 4: Code Quality (Week 4-5) - Small-Medium
+16. Remove dead analytics components (V2, legacy)
+17. Split MissionControl into 5+ sub-components
+18. Extract business logic from WorkoutLogger/Builder to hooks
+19. Replace any types with proper interfaces
+20. Add centralized logging (remove console.log)
+Phase 5: Polish (Week 5-6) - Small
+21. Add conversion tracking to landing page
+22. Implement avatar upload UI
+23. Add workout editing flow
+24. Personalize volume targets from user split
+25. Add exercise library modal to WorkoutLogger swap
+Total Estimated Effort: 5-6 weeks for production readiness
+The codebase has strong architectural foundations (Next.js 16 App Router, Supabase, Zustand, TanStack Query) but suffers from schema drift, security shortcuts, and incomplete AI integration. The dashboard UX is polished but backed by fragile data layer.

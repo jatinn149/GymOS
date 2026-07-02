@@ -1,6 +1,5 @@
 import { RecoveryMetrics, WorkoutLog, Exercise, RecoveryMetricsSchema } from '@/types/schemas'
 import { SupabaseClient } from '@supabase/supabase-js'
-import { createAdminClient } from '@/utils/supabase/admin'
 
 export class RecoveryService {
   static RECOVERY_WINDOWS: Record<string, number> = {
@@ -17,8 +16,13 @@ export class RecoveryService {
   }
 
   static async getMuscleRecovery(supabase: SupabaseClient, userId: string) {
-    const adminClient = await createAdminClient()
-    const { data: recentLogs } = await adminClient
+    // Verify authenticated user
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const { data: recentLogs } = await supabase
       .from('set_logs')
       .select(`
         weight, reps, rpe, created_at,
@@ -115,10 +119,14 @@ export class RecoveryService {
   }
 
   static async getReadinessScore(supabase: SupabaseClient, userId: string): Promise<RecoveryMetrics> {
-    const adminClient = await createAdminClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
     const today = new Date().toISOString().split('T')[0]
     
-    const { data } = await adminClient
+    const { data } = await supabase
       .from('recovery_metrics')
       .select('*')
       .eq('user_id', userId)
@@ -135,12 +143,240 @@ export class RecoveryService {
     }
 
     // Calculate baseline if no entry today
-    const { data: recentLogs } = await adminClient
+    const { data: recentLogs } = await supabase
       .from('workout_logs')
       .select('*')
       .eq('user_id', userId)
       .gte('started_at', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
 
     return this.calculateReadiness(recentLogs || [], [], 0)
+  }
+
+  static async getCreatineStreak(supabase: SupabaseClient, userId: string): Promise<number> {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const { data } = await supabase
+      .from('supplement_logs')
+      .select('logged_at')
+      .eq('user_id', userId)
+      .eq('type', 'creatine')
+      .order('logged_at', { ascending: false })
+
+    if (!data || data.length === 0) return 0
+
+    const dates = data.map(log => new Date(log.logged_at).toDateString())
+    const uniqueDates = Array.from(new Set(dates))
+    
+    let streak = 0
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const yesterday = new Date(today)
+    yesterday.setDate(yesterday.getDate() - 1)
+
+    const lastLoggedDate = new Date(uniqueDates[0])
+    lastLoggedDate.setHours(0, 0, 0, 0)
+
+    if (lastLoggedDate.getTime() !== today.getTime() && lastLoggedDate.getTime() !== yesterday.getTime()) {
+      return 0
+    }
+
+    for (let i = 0; i < uniqueDates.length; i++) {
+      const d = new Date(uniqueDates[i])
+      d.setHours(0, 0, 0, 0)
+      const expected = new Date(lastLoggedDate)
+      expected.setDate(expected.getDate() - i)
+      expected.setHours(0, 0, 0, 0)
+
+      if (d.getTime() === expected.getTime()) streak++
+      else break
+    }
+    return streak
+  }
+
+  static async getProteinToday(supabase: SupabaseClient, userId: string): Promise<number> {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+
+    const { data } = await supabase
+      .from('protein_logs')
+      .select('amount')
+      .eq('user_id', userId)
+      .gte('logged_at', today.toISOString())
+
+    if (!data) return 0
+    return data.reduce((acc, log) => acc + log.amount, 0)
+  }
+
+  static async getHydrationToday(supabase: SupabaseClient, userId: string): Promise<number> {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+
+    const { data } = await supabase
+      .from('hydration_logs')
+      .select('amount_ml')
+      .eq('user_id', userId)
+      .gte('logged_at', today.toISOString())
+
+    if (!data) return 0
+    return data.reduce((acc, log) => acc + log.amount_ml, 0)
+  }
+
+  static calculateProteinGoal(weight: number, multiplier: number = 1.8): number {
+    return Math.round(weight * multiplier)
+  }
+
+  static calculateHydrationGoal(weight: number, multiplier: number = 35, trainingLoad: 'low' | 'medium' | 'high' = 'medium', aggressiveness: 'conservative' | 'balanced' | 'aggressive' = 'balanced', manualTarget?: number | null): number {
+    // Priority 1: Manual User Override from Settings
+    if (manualTarget && manualTarget > 0) return manualTarget
+
+    // Priority 2: Dynamic Formula
+    let base = weight * multiplier
+    
+    // Training Load Bonus
+    if (trainingLoad === 'high') base += 1000
+    else if (trainingLoad === 'medium') base += 500
+
+    // Aggressiveness Bonus
+    if (aggressiveness === 'aggressive') base += 500
+    else if (aggressiveness === 'conservative') base -= 300
+
+    return Math.round(base)
+  }
+
+  static calculateRecoveryAdherenceScore(proteinPct: number, hydrationPercent: number, creatineLogged: boolean): number {
+    const proteinScore = Math.min(1, proteinPct / 100) * 40
+    const hydrationScore = Math.min(1, hydrationPercent / 100) * 40
+    const creatineScore = creatineLogged ? 20 : 0
+    
+    return Math.round(proteinScore + hydrationScore + creatineScore)
+  }
+
+  static async getLatestRecoveryInsight(supabase: SupabaseClient, userId: string) {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const { data } = await supabase
+      .from('recovery_insights')
+      .select('*')
+      .eq('user_id', userId)
+      .order('date', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    
+    return data
+  }
+
+  static async getCreatineConsistency(supabase: SupabaseClient, userId: string, days = 30): Promise<number> {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const startDate = new Date()
+    startDate.setDate(startDate.getDate() - days)
+    
+    const { data } = await supabase
+      .from('supplement_logs')
+      .select('logged_at')
+      .eq('user_id', userId)
+      .eq('type', 'creatine')
+      .gte('logged_at', startDate.toISOString())
+
+    if (!data) return 0
+    const uniqueDates = new Set(data.map(l => new Date(l.logged_at).toDateString()))
+    return uniqueDates.size
+  }
+
+  static async getWeeklyAverageProtein(supabase: SupabaseClient, userId: string): Promise<number> {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const sevenDaysAgo = new Date()
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
+
+    const { data } = await supabase
+      .from('protein_logs')
+      .select('amount')
+      .eq('user_id', userId)
+      .gte('logged_at', sevenDaysAgo.toISOString())
+
+    if (!data || data.length === 0) return 0
+    const total = data.reduce((acc, log) => acc + log.amount, 0)
+    return Math.round(total / 7)
+  }
+
+  static async getWeeklyAverageHydration(supabase: SupabaseClient, userId: string): Promise<number> {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const sevenDaysAgo = new Date()
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
+
+    const { data } = await supabase
+      .from('hydration_logs')
+      .select('amount_ml')
+      .eq('user_id', userId)
+      .gte('logged_at', sevenDaysAgo.toISOString())
+
+    if (!data || data.length === 0) return 0
+    const total = data.reduce((acc, log) => acc + log.amount_ml, 0)
+    return Math.round(total / 7)
+  }
+
+  static async getRecoveryTrend(supabase: SupabaseClient, userId: string, weeks = 3) {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const startDate = new Date()
+    startDate.setDate(startDate.getDate() - (weeks * 7))
+
+    const { data } = await supabase
+      .from('recovery_metrics')
+      .select('readiness_score, date')
+      .eq('user_id', userId)
+      .gte('date', startDate.toISOString().split('T')[0])
+      .order('date', { ascending: true })
+
+    return data || []
+  }
+
+  static async saveRecoveryInsight(supabase: SupabaseClient, userId: string, insightText: string) {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user || user.id !== userId) {
+      throw new Error('Unauthorized')
+    }
+
+    const today = new Date().toISOString().split('T')[0]
+    
+    const { error } = await supabase
+      .from('recovery_insights')
+      .upsert({
+        user_id: userId,
+        insight_text: insightText,
+        date: today
+      }, { onConflict: 'user_id, date' })
+    
+    if (error) console.error('Error saving recovery insight:', error)
   }
 }
