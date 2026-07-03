@@ -1,6 +1,7 @@
 import { SetLog, WorkoutLog, WorkoutLogSchema, SetLogSchema } from '@/types/schemas'
 import { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/utils/supabase/admin'
+import { WORKOUT_TEMPLATES, ExperienceLevel, SplitType } from '@/features/workouts/workout-templates'
 
 export class WorkoutService {
   static async saveWorkoutSession(
@@ -601,5 +602,105 @@ export class WorkoutService {
       .maybeSingle()
     if (error || !data) return null
     return (data as any).notes
+  }
+
+  static async assignDefaultTemplate(
+    supabase: SupabaseClient,
+    userId: string,
+    experienceLevel: string | null,
+    preferredSplit: string | null
+  ) {
+    if (!preferredSplit || preferredSplit === 'Custom') return;
+
+    // 1. Format split and level
+    const split = preferredSplit as SplitType;
+    const level = (experienceLevel 
+      ? (experienceLevel.charAt(0).toUpperCase() + experienceLevel.slice(1).toLowerCase()) 
+      : 'Beginner') as ExperienceLevel;
+
+    // Get the template generator
+    const templateFn = WORKOUT_TEMPLATES[split];
+    if (!templateFn) {
+      console.warn(`[WorkoutService] No template found for split: ${split}`);
+      return;
+    }
+    const template = templateFn(level);
+
+    // 2. Fetch all exercises from DB to get their UUIDs
+    const { data: dbExercises, error: exercisesError } = await supabase
+      .from('exercises')
+      .select('id, name, primary_muscle, category, difficulty_level, exercise_type')
+
+    if (exercisesError || !dbExercises) {
+      console.error('[WorkoutService] Failed to load exercises for template mapping:', exercisesError);
+      return;
+    }
+
+    const normalized = (name: string) => {
+      return name.toLowerCase()
+        .replace(/^(barbell|dumbbell|cable|machine|ez bar|seated|standing|flat|incline|decline|single arm|rope|bar)\s+/gi, '')
+        .replace(/\s+(barbell|dumbbell|cable|machine|ez bar|seated|standing|flat|incline|decline|single arm|rope|bar)$/gi, '')
+        .trim();
+    }
+
+    const findExerciseMatch = (
+      teName: string,
+      exercisesList: { id: string; name: string; primary_muscle?: string; category?: string; difficulty_level?: number; exercise_type?: string }[]
+    ) => {
+      let match = exercisesList.find(ex => ex.name.toLowerCase() === teName.toLowerCase());
+      if (match) return match;
+
+      const normTe = normalized(teName);
+      match = exercisesList.find(ex => normalized(ex.name) === normTe);
+      if (match) return match;
+
+      match = exercisesList.find(ex => ex.name.toLowerCase().includes(normTe) || normTe.includes(ex.name.toLowerCase()));
+      if (match) return match;
+
+      return null;
+    }
+
+    // 3. Insert each day of the template
+    for (const day of template.days) {
+      // Create workout header
+      const { data: workout, error: workoutError } = await supabase
+        .from('workouts')
+        .insert({
+          user_id: userId,
+          name: day.name,
+          split_day: split
+        })
+        .select()
+        .single();
+
+      if (workoutError || !workout) {
+        console.error(`[WorkoutService] Failed to create workout day ${day.name}:`, workoutError);
+        continue;
+      }
+
+      // Map and insert exercises
+      const workoutExercises = day.exercises.map((te, index) => {
+        const realEx = findExerciseMatch(te.name, dbExercises);
+        return {
+          workout_id: workout.id,
+          exercise_id: realEx ? realEx.id : null,
+          order: index,
+          default_sets: te.sets,
+          default_reps: te.reps,
+          group_type: 'straight_set',
+          group_order: index
+        };
+      }).filter(we => we.exercise_id !== null); // Only insert exercises that matched
+
+      if (workoutExercises.length > 0) {
+        const { error: insertError } = await supabase
+          .from('workout_exercises')
+          .insert(workoutExercises);
+
+        if (insertError) {
+          console.error(`[WorkoutService] Failed to insert exercises for day ${day.name}:`, insertError);
+        }
+      }
+    }
   }
 }

@@ -208,7 +208,7 @@ export function OnboardingFlow({ user }: OnboardingFlowProps) {
                     <div className="space-y-3">
                       <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Preferred Split</label>
                       <div className="grid grid-cols-3 gap-3">
-                        {['PPL', 'Upper Lower', 'Bro Split', 'Full Body', 'Custom'].map(opt => (
+                        {['PPL', 'Arnold Split', 'Bro Split', 'Upper Lower', 'Full Body', 'Custom'].map(opt => (
                           <button
                             key={opt}
                             onClick={() => updateField('preferred_split', opt)}

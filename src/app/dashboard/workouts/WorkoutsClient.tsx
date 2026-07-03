@@ -101,6 +101,39 @@ export default function WorkoutsPageClient({ userId }: { userId: string }) {
     )
   }
 
+  if (formattedRoutine.length === 0) {
+    return (
+      <div className="p-4 md:p-8 pt-4 md:pt-6 max-w-7xl mx-auto space-y-8 md:space-y-12 pb-32">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 md:gap-6">
+          <div>
+            <div className="text-[10px] md:text-xs font-black text-primary tracking-[0.4em] uppercase mb-2 md:mb-3">Tactical Operations</div>
+            <h2 className="text-4xl md:text-6xl font-bold tracking-tighter text-gradient leading-[0.9]">Training <br />Protocols</h2>
+          </div>
+          <Link href="/dashboard/workouts/create">
+             <button className="h-12 md:h-14 px-6 md:px-8 rounded-xl md:rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-all flex items-center gap-3 font-bold uppercase tracking-widest text-[10px] md:text-xs text-white">
+                <Plus className="w-4 h-4" /> Architect New System
+             </button>
+          </Link>
+        </div>
+
+        <div className="hud-border bg-white/[0.02] border-white/10 p-8 md:p-12 rounded-3xl text-center space-y-6 max-w-xl mx-auto mt-12">
+          <Layers className="w-16 h-16 text-white/30 mx-auto" />
+          <div className="space-y-2">
+            <h3 className="text-2xl font-black uppercase tracking-wide">Custom Program Required</h3>
+            <p className="text-sm text-white/40 leading-relaxed">
+              You selected a <strong>Custom Split</strong> during onboarding. Before starting your first session, you need to architect your training protocols.
+            </p>
+          </div>
+          <Link href="/dashboard/workouts/create" className="block">
+            <button className="h-14 px-8 rounded-2xl bg-primary hover:bg-emerald-green text-white font-black tracking-widest text-sm transition-all premium-shadow flex items-center justify-center gap-2 mx-auto active:scale-95">
+              <Plus className="w-5 h-5" /> Build Custom Routine
+            </button>
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="p-4 md:p-8 pt-4 md:pt-6 max-w-7xl mx-auto space-y-8 md:space-y-12 pb-32">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 md:gap-6">

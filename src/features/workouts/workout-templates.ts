@@ -55,7 +55,7 @@ export const WORKOUT_TEMPLATES: Record<SplitType, (level: ExperienceLevel) => Wo
       },
     ],
   }),
-  'Bro Split': (level) => ({
+  'Bro Split': (_level) => ({
     name: 'Bro Split',
     days: [
       {
@@ -104,7 +104,7 @@ export const WORKOUT_TEMPLATES: Record<SplitType, (level: ExperienceLevel) => Wo
       },
     ],
   }),
-  'Upper Lower': (level) => ({
+  'Upper Lower': (_level) => ({
     name: 'Upper Lower',
     days: [
       {
@@ -128,7 +128,7 @@ export const WORKOUT_TEMPLATES: Record<SplitType, (level: ExperienceLevel) => Wo
       },
     ],
   }),
-  'Arnold Split': (level) => ({
+  'Arnold Split': (_level) => ({
     name: 'Arnold Split',
     days: [
       {
@@ -160,7 +160,7 @@ export const WORKOUT_TEMPLATES: Record<SplitType, (level: ExperienceLevel) => Wo
       },
     ],
   }),
-  'Full Body': (level) => ({
+  'Full Body': (_level) => ({
     name: 'Full Body',
     days: [
       {
@@ -176,7 +176,7 @@ export const WORKOUT_TEMPLATES: Record<SplitType, (level: ExperienceLevel) => Wo
       },
     ],
   }),
-  'Custom': (level) => ({
+  'Custom': (_level) => ({
     name: 'Custom',
     days: [],
   }),

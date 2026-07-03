@@ -2,6 +2,7 @@
 
 import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
+import { WorkoutService } from '@/services/workout-service'
 
 export async function completeOnboarding(payload: any) {
   // 1. Verify user session using header-optimized auth helper
@@ -32,6 +33,21 @@ export async function completeOnboarding(payload: any) {
   }
 
   console.log('[Action] Profile synced successfully.')
+
+  // Assign default workout template if split != Custom
+  if (payload.preferred_split && payload.preferred_split !== 'Custom') {
+    try {
+      console.log(`[Action] Assigning default template for split ${payload.preferred_split}...`)
+      await WorkoutService.assignDefaultTemplate(
+        authClient,
+        user.id,
+        payload.experience_level,
+        payload.preferred_split
+      )
+    } catch (assignError) {
+      console.error('[Action] Failed to assign default template during onboarding:', assignError)
+    }
+  }
 
   // 4. Force cache reset
   revalidatePath('/dashboard')
