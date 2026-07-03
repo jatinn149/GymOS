@@ -85,7 +85,7 @@ export function OnboardingFlow({ user }: OnboardingFlowProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-matte-black text-white flex items-center justify-center p-6 overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-matte-black text-white flex items-center justify-center p-4 md:p-6 py-8 md:py-12 overflow-y-auto">
       <div className="absolute inset-0 pointer-events-none">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full h-full bg-[radial-gradient(circle_at_center,rgba(15,107,62,0.05)_0%,transparent_70%)]" />
       </div>
@@ -121,8 +121,8 @@ export function OnboardingFlow({ user }: OnboardingFlowProps) {
             exit={{ opacity: 0, y: -20, filter: 'blur(10px)' }}
             className="w-full max-w-2xl"
           >
-            <div className="glass p-12 rounded-[3rem] border-white/10 shadow-2xl relative">
-              <div className="flex items-center gap-3 mb-10">
+            <div className="glass p-6 md:p-12 rounded-3xl md:rounded-[3rem] border-white/10 shadow-2xl relative">
+              <div className="flex items-center gap-3 mb-6 md:mb-10">
                 <div className="w-10 h-10 rounded-xl bg-forest-green/20 flex items-center justify-center border border-forest-green/30">
                   <Activity className="w-5 h-5 text-emerald-green" />
                 </div>
@@ -132,8 +132,8 @@ export function OnboardingFlow({ user }: OnboardingFlowProps) {
               </div>
 
               {step === 'personal' && (
-                <div className="space-y-8">
-                  <h2 className="text-4xl font-bold tracking-tight">Personal Information</h2>
+                <div className="space-y-6 md:space-y-8">
+                  <h2 className="text-3xl md:text-4xl font-bold tracking-tight">Personal Information</h2>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="space-y-2">
                       <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Legal Name</label>
@@ -185,8 +185,8 @@ export function OnboardingFlow({ user }: OnboardingFlowProps) {
               )}
 
               {step === 'training' && (
-                <div className="space-y-8">
-                  <h2 className="text-4xl font-bold tracking-tight">Training Profile</h2>
+                <div className="space-y-6 md:space-y-8">
+                  <h2 className="text-3xl md:text-4xl font-bold tracking-tight">Training Profile</h2>
                   <div className="space-y-6">
                     <div className="space-y-3">
                       <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Experience Level</label>
@@ -231,8 +231,8 @@ export function OnboardingFlow({ user }: OnboardingFlowProps) {
               )}
 
               {step === 'goals' && (
-                <div className="space-y-8">
-                  <h2 className="text-4xl font-bold tracking-tight">Primary Objective</h2>
+                <div className="space-y-6 md:space-y-8">
+                  <h2 className="text-3xl md:text-4xl font-bold tracking-tight">Primary Objective</h2>
                   <div className="grid grid-cols-1 gap-4">
                     {['Muscle Gain', 'Fat Loss', 'Recomposition', 'Strength'].map(opt => (
                       <button
@@ -256,9 +256,9 @@ export function OnboardingFlow({ user }: OnboardingFlowProps) {
               )}
 
               {step === 'recovery' && (
-                <div className="space-y-8">
-                  <h2 className="text-4xl font-bold tracking-tight">Recovery & Supplements</h2>
-                  <div className="space-y-8">
+                <div className="space-y-6 md:space-y-8">
+                  <h2 className="text-3xl md:text-4xl font-bold tracking-tight">Recovery & Supplements</h2>
+                  <div className="space-y-6 md:space-y-8">
                     <div className="flex items-center justify-between p-6 rounded-2xl bg-white/5 border border-white/10">
                       <div>
                         <div className="font-bold text-lg">Creatine Tracking</div>

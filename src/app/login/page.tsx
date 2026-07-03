@@ -82,7 +82,7 @@ export default function LoginPage() {
         animate={{ opacity: 1, y: 0, scale: 1 }}
         className="w-full max-w-md relative z-10"
       >
-        <div className="glass p-10 rounded-[2.5rem] border-white/10 premium-shadow">
+        <div className="glass p-6 md:p-10 rounded-3xl md:rounded-[2.5rem] border-white/10 premium-shadow">
           <div className="flex flex-col items-center text-center mb-10">
             <Link href="/" className="w-16 h-16 rounded-2xl bg-white/5 flex items-center justify-center mb-6 border border-white/10 group hover:border-forest-green transition-colors">
               <Activity className="w-8 h-8 text-emerald-green glow-green group-hover:scale-110 transition-transform" />

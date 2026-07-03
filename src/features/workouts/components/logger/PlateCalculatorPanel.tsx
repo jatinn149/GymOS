@@ -46,7 +46,7 @@ export function PlateCalculatorPanel({
         exit={{ y: 100, opacity: 0 }}
         className="glass-dark w-full max-w-xl rounded-[3rem] border border-white/10 p-8 md:p-12 relative z-10 shadow-[0_20px_80px_rgba(0,0,0,0.8)]"
       >
-        <button onClick={onClose} className="absolute top-8 right-8 p-3 rounded-full bg-white/5 hover:bg-white/10 transition-colors">
+        <button onClick={onClose} className="absolute top-8 right-8 w-11 h-11 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 transition-colors" aria-label="Close calculator">
           <X className="w-5 h-5 text-white/40" />
         </button>
 

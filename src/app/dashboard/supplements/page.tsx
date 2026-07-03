@@ -49,9 +49,9 @@ export default async function SupplementsPage() {
   const recoveryScore = RecoveryService.calculateRecoveryAdherenceScore(proteinPct, hydrationPct, !!creatineLogged.data)
 
   return (
-    <div className="p-8 max-w-[1600px] mx-auto space-y-12 pb-32">
+    <div className="p-4 md:p-8 pt-4 md:pt-6 max-w-[1600px] mx-auto space-y-8 md:space-y-12 pb-32">
       <header>
-        <h1 className="text-6xl font-black tracking-tighter text-gradient leading-[0.9]">Recovery <br />Command</h1>
+        <h1 className="text-4xl md:text-6xl font-black tracking-tighter text-gradient leading-[0.9]">Recovery <br />Command</h1>
         <p className="text-white/40 mt-4 font-bold uppercase tracking-[0.3em] text-xs">Mission Control for Physical Restoration</p>
       </header>
 

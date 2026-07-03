@@ -112,7 +112,7 @@ export default async function DashboardPage() {
   }
 
   return (
-    <div className="p-8 pt-6 max-w-[1600px] mx-auto min-h-screen">
+    <div className="p-4 md:p-8 pt-4 md:pt-6 max-w-[1600px] mx-auto min-h-screen">
       <MissionControl 
         userProfile={userProfile} 
         data={dashboardData}

@@ -35,8 +35,8 @@ export function ExerciseIntelligencePanel({ exercise, onClose }: { exercise: Exe
             </div>
             <h3 className="text-3xl sm:text-4xl font-black tracking-tighter">{exercise.name}</h3>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-white/5 rounded-full transition-colors">
-            <X className="w-8 h-8 text-muted-foreground" />
+          <button onClick={onClose} className="w-11 h-11 flex items-center justify-center hover:bg-white/5 rounded-full transition-colors" aria-label="Close panel">
+            <X className="w-6 h-6 text-muted-foreground" />
           </button>
         </div>
 

@@ -41,7 +41,7 @@ interface DashboardData {
 
 function HUDPanel({ title, children, className, icon: Icon }: { title: string, children: React.ReactNode, className?: string, icon?: React.ComponentType<{ className?: string }> }) {
    return (
-      <div className={cn("hud-border glass-dark p-6 overflow-hidden flex flex-col gap-4", className)}>
+      <div className={cn("hud-border glass-dark p-4 md:p-6 overflow-hidden flex flex-col gap-4", className)}>
          <div className="flex items-center justify-between border-b border-white/5 pb-4">
             <div className="flex items-center gap-3">
                {Icon && <Icon className="w-4 h-4 text-forest-green" />}
@@ -442,8 +442,8 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
       </div>
 
       {/* FOOTER BAR */}
-      <motion.div variants={item} className="flex justify-between items-center px-4 py-3 glass-dark hud-border border-t-0 opacity-40">
-         <div className="flex gap-6 items-center">
+      <motion.div variants={item} className="flex flex-col sm:flex-row justify-between items-center px-4 py-3 gap-3 sm:gap-0 glass-dark hud-border border-t-0 opacity-40">
+         <div className="flex flex-col sm:flex-row gap-2 sm:gap-6 items-center">
             <div className="flex items-center gap-2">
                <div className="w-1.5 h-1.5 rounded-full bg-forest-green animate-pulse shadow-[0_0_10px_rgba(34,197,94,1)]" />
                <span className="text-[8px] font-black text-white/40 uppercase tracking-widest">Neural Link Synchronized</span>

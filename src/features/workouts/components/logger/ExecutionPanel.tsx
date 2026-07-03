@@ -83,7 +83,7 @@ export function ExecutionPanel({
 
       {/* CORE LOGGING CONTROLS */}
       <div className="glass-dark p-6 md:p-10 rounded-[2.5rem] border-white/10 shadow-2xl space-y-8">
-         <div className="grid grid-cols-2 gap-6 md:gap-12">
+         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 md:gap-12">
             
             {/* WEIGHT INPUT */}
             <div className="space-y-4">
@@ -103,7 +103,7 @@ export function ExecutionPanel({
                            key={v} 
                            type="button"
                            onClick={() => onAdjustMetric('weight', v)} 
-                           className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[10px] font-black hover:bg-white/10 active:scale-90 transition-all"
+                           className="w-11 h-11 md:w-12 md:h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[10px] font-black hover:bg-white/10 active:scale-90 transition-all"
                         >
                            {v > 0 ? `+${v}` : v}
                         </button>
@@ -130,7 +130,7 @@ export function ExecutionPanel({
                            key={v} 
                            type="button"
                            onClick={() => onAdjustMetric('reps', v)} 
-                           className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[10px] font-black hover:bg-white/10 active:scale-90 transition-all"
+                           className="w-11 h-11 md:w-12 md:h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[10px] font-black hover:bg-white/10 active:scale-90 transition-all"
                         >
                            {v > 0 ? `+${v}` : v}
                         </button>

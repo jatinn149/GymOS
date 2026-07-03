@@ -39,11 +39,11 @@ export default async function HistoryPage() {
     .order('started_at', { ascending: false })
 
   return (
-    <div className="flex-1 space-y-12 p-8 pt-6 max-w-7xl mx-auto pb-32">
+    <div className="flex-1 space-y-8 md:space-y-12 p-4 md:p-8 pt-4 md:pt-6 max-w-7xl mx-auto pb-32">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
         <div>
           <div className="text-xs font-black text-primary tracking-[0.4em] uppercase mb-3">Training Legacy</div>
-          <h2 className="text-6xl font-bold tracking-tighter text-gradient leading-[0.9]">Session <br />Archive</h2>
+          <h2 className="text-4xl md:text-6xl font-bold tracking-tighter text-gradient leading-[0.9]">Session <br />Archive</h2>
         </div>
       </div>
 

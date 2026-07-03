@@ -53,26 +53,35 @@ export function SwapExercisePalette({
         className="glass-dark w-full max-w-2xl rounded-[3rem] border border-white/10 overflow-hidden relative z-10 shadow-[0_20px_100px_rgba(0,0,0,1)]"
       >
         {/* Search Header */}
-        <div className="p-8 border-b border-white/10 bg-white/[0.02]">
-           <div className="relative">
-              <Search className="absolute left-6 top-1/2 -translate-y-1/2 w-5 h-5 text-white/20" />
-              <input 
-                autoFocus
-                type="text"
-                placeholder="Search tactical alternatives..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full h-16 bg-black border border-white/5 rounded-2xl pl-16 pr-8 text-lg font-bold outline-none focus:border-forest-green transition-all"
-              />
+        <div className="p-6 sm:p-8 border-b border-white/10 bg-white/[0.02] space-y-6">
+           <div className="flex items-center gap-4">
+              <div className="relative flex-1">
+                 <Search className="absolute left-6 top-1/2 -translate-y-1/2 w-5 h-5 text-white/20" />
+                 <input 
+                   autoFocus
+                   type="text"
+                   placeholder="Search tactical alternatives..."
+                   value={search}
+                   onChange={(e) => setSearch(e.target.value)}
+                   className="w-full h-16 bg-black border border-white/5 rounded-2xl pl-16 pr-8 text-lg font-bold outline-none focus:border-forest-green transition-all"
+                 />
+              </div>
+              <button 
+                onClick={onClose} 
+                className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-colors"
+                aria-label="Close alternative palette"
+              >
+                 <X className="w-5 h-5 text-white/40" />
+              </button>
            </div>
            
-           <div className="flex gap-2 mt-6 overflow-x-auto pb-2 scrollbar-hide">
+           <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
               {['Barbell', 'Dumbbell', 'Cable', 'Machine', 'Bodyweight'].map(f => (
                  <button 
                   key={f}
                   onClick={() => setFilter(filter === f ? null : f)}
                   className={cn(
-                    "px-4 py-2 rounded-xl border text-[8px] font-black uppercase tracking-widest whitespace-nowrap transition-all",
+                    "px-4 py-2 rounded-xl border text-[8px] font-black uppercase tracking-widest whitespace-nowrap transition-all min-h-[36px]",
                     filter === f ? "bg-forest-green border-forest-green text-white" : "bg-white/5 border-white/10 text-white/40 hover:bg-white/10"
                   )}
                  >{f}</button>

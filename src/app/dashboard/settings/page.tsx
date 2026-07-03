@@ -1,8 +1,9 @@
 import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
-import { Settings, User, Bell, Shield, Brain, Sliders, LogOut } from 'lucide-react'
+import { Settings, User, Bell, Shield, Brain, Sliders, LogOut, ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SettingsForm } from '@/components/dashboard/settings/SettingsForm'
+import Link from 'next/link'
 
 export default async function SettingsPage() {
   const user = await getAuthenticatedUser()
@@ -20,10 +21,17 @@ export default async function SettingsPage() {
     .single()
 
   return (
-    <div className="flex-1 space-y-8 p-8 pt-6 max-w-5xl mx-auto">
-      <div>
-        <h2 className="text-4xl font-bold tracking-tight text-gradient">System Configuration</h2>
-        <p className="text-muted-foreground mt-1">Fine-tune your personal AI fitness operating system.</p>
+    <div className="flex-1 space-y-8 p-4 md:p-8 pt-4 md:pt-6 max-w-5xl mx-auto">
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center gap-4 md:hidden">
+          <Link href="/dashboard" className="flex items-center gap-2 text-xs font-black text-white/40 uppercase tracking-widest hover:text-white transition-colors">
+            <ArrowLeft className="w-4 h-4" /> Back to Dashboard
+          </Link>
+        </div>
+        <div>
+          <h2 className="text-3xl md:text-4xl font-bold tracking-tight text-gradient">System Configuration</h2>
+          <p className="text-muted-foreground mt-1">Fine-tune your personal AI fitness operating system.</p>
+        </div>
       </div>
 
       <div className="grid gap-8">

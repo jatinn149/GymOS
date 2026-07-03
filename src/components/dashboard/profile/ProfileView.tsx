@@ -297,8 +297,8 @@ function StatCard({ label, value, icon: Icon, color = 'white', small }: any) {
       <div className="glass p-5 md:p-6 rounded-[2rem] border-white/5 flex flex-col justify-between h-32 hover:border-white/20 transition-all cursor-default">
          <Icon className={cn("w-5 h-5", color === 'orange' ? 'text-orange-500' : color === 'emerald' ? 'text-forest-green' : 'text-white/20')} />
          <div>
-            <div className={cn("font-black tracking-tighter leading-none uppercase", small ? "text-sm" : "text-2xl")}>{value}</div>
-            <div className="text-[8px] font-black text-white/20 uppercase tracking-[0.2em] mt-1">{label}</div>
+            <div className={cn("font-black tracking-tighter leading-none uppercase truncate", small ? "text-sm" : "text-2xl")} title={value}>{value}</div>
+            <div className="text-[8px] font-black text-white/20 uppercase tracking-[0.2em] mt-1 truncate" title={label}>{label}</div>
          </div>
       </div>
    )
