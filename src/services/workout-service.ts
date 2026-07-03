@@ -631,9 +631,9 @@ export class WorkoutService {
       .from('exercises')
       .select('id, name, primary_muscle, category, difficulty_level, exercise_type')
 
-    if (exercisesError || !dbExercises) {
-      console.error('[WorkoutService] Failed to load exercises for template mapping:', exercisesError);
-      return;
+    if (exercisesError || !dbExercises || dbExercises.length === 0) {
+      console.error('[WorkoutService] Failed to load exercises for template mapping:', exercisesError || '0 exercises returned from DB. Check SELECT RLS policies on exercises table.');
+      throw new Error('Exercise library is uninitialized or inaccessible due to database RLS policies. Please ensure RLS SELECT policy is created.');
     }
 
     const normalized = (name: string) => {

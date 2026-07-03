@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unused-vars */
 export type ExperienceLevel = 'Beginner' | 'Intermediate' | 'Advanced'
 export type SplitType = 'PPL' | 'Bro Split' | 'Upper Lower' | 'Arnold Split' | 'Full Body' | 'Custom'
 

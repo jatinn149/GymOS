@@ -58,6 +58,23 @@ export function ProfileView({ profile, stats, physique, recovery, achievements }
 
   const memberSince = new Date(profile.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
 
+  const GOAL_DISPLAY_MAP: Record<string, string> = {
+    hypertrophy: 'Muscle Gain',
+    endurance: 'Fat Loss',
+    strength: 'Strength',
+    maintenance: 'Maintenance'
+  }
+
+  const LEVEL_DISPLAY_MAP: Record<string, string> = {
+    beginner: 'Beginner',
+    intermediate: 'Intermediate',
+    advanced: 'Advanced',
+    elite: 'Elite'
+  }
+
+  const displayLevel = LEVEL_DISPLAY_MAP[profile.experience_level?.toLowerCase()] || profile.experience_level || 'Intermediate'
+  const displayGoal = GOAL_DISPLAY_MAP[profile.goal?.toLowerCase()] || profile.goal || 'Muscle Gain'
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
        
@@ -85,10 +102,10 @@ export function ProfileView({ profile, stats, physique, recovery, achievements }
                 </div>
 
                 <h2 className="text-3xl font-black text-white uppercase tracking-tighter">{profile.name}</h2>
-                <p className="text-forest-green font-black uppercase tracking-[0.3em] text-[10px] mt-2 italic">{profile.experience_level} Athlete</p>
+                <p className="text-forest-green font-black uppercase tracking-[0.3em] text-[10px] mt-2 italic">{displayLevel} Athlete</p>
                 <div className="mt-8 pt-8 border-t border-white/5 w-full space-y-4">
                    <HeaderStat label="Member Since" value={memberSince} icon={Calendar} />
-                   <HeaderStat label="Current Goal" value={profile.goal} icon={Target} />
+                   <HeaderStat label="Current Goal" value={displayGoal} icon={Target} />
                    <HeaderStat label="Active Split" value={profile.preferred_split} icon={Layers} />
                    <HeaderStat label="AI Intensity" value={activeAI} icon={Brain} />
                 </div>

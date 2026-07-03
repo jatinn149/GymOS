@@ -121,7 +121,7 @@ export default async function DashboardPage() {
     nextWorkout,
     readiness,
     aiInsight: aiInsights?.recommendation_json || null,
-    hasWorkouts: true, // simplified for now
+    hasWorkouts: !!existingWorkouts && existingWorkouts.length > 0,
     heatmap,
     weeklyVolume,
     volumeTargets,

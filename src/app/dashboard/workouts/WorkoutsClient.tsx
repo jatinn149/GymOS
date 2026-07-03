@@ -175,6 +175,11 @@ export default function WorkoutsPageClient({ userId }: { userId: string }) {
                      onClick={() => {
                         console.log('[Workouts] BEGIN WORKOUT clicked', { workoutId: nextWorkout?.id, exerciseCount: nextWorkout?.exercises?.length })
                         if (nextWorkout) {
+                           if (!nextWorkout.exercises || nextWorkout.exercises.length === 0) {
+                              alert('This training protocol has no exercises. Redirecting to Workout Builder to configure your routine.')
+                              router.push('/dashboard/workouts/create')
+                              return
+                           }
                            try {
                               useActiveWorkout.getState().startWorkout(nextWorkout.id, userId, nextWorkout.exercises)
                               console.log('[Workouts] Workout state initialized, navigating...')
@@ -185,6 +190,7 @@ export default function WorkoutsPageClient({ userId }: { userId: string }) {
                            }
                         } else {
                            console.warn('[Workouts] BEGIN WORKOUT clicked but nextWorkout is null')
+                           router.push('/dashboard/workouts/create')
                         }
                      }}
                      className="h-16 md:h-20 w-full md:w-auto px-10 md:px-12 rounded-2xl md:rounded-[2rem] bg-primary hover:bg-emerald-green text-white font-black tracking-widest text-lg md:text-xl transition-all premium-shadow flex items-center justify-center gap-4 group-hover:scale-105 active:scale-95"
