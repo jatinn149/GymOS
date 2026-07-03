@@ -40,12 +40,16 @@ export default async function DashboardPage() {
 
   if ((!existingWorkouts || existingWorkouts.length === 0) && userProfile.preferred_split && userProfile.preferred_split !== 'Custom') {
     console.log(`[Dashboard] No workouts found for user ${user.id} and split ${userProfile.preferred_split}. Auto-assigning template...`)
-    await WorkoutService.assignDefaultTemplate(
-      supabase,
-      user.id,
-      userProfile.experience_level,
-      userProfile.preferred_split
-    )
+    try {
+      await WorkoutService.assignDefaultTemplate(
+        supabase,
+        user.id,
+        userProfile.experience_level,
+        userProfile.preferred_split
+      )
+    } catch (err) {
+      console.error('[Dashboard] Critical failure during workout template assignment:', err)
+    }
   }
 
   // Fetch All Real Data Metrics in Parallel using user-scoped client
