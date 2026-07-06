@@ -14,7 +14,8 @@ export function PlateArchitectInline({ targetWeight }: { targetWeight: number })
     const result: number[] = []
 
     plates.forEach(p => {
-      while (remaining >= p) {
+      // Use epsilon tolerance to avoid floating-point rounding issues
+      while (remaining >= p - 0.01) {
         result.push(p)
         remaining -= p
       }

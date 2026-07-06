@@ -362,14 +362,42 @@ export class AnalyticsService {
       'Hamstrings': 72,
       'Calves': 24,
       'Core': 24,
-      'Glutes': 48
+      'Glutes': 48,
+      'Forearms': 24,
+      'Traps': 36,
+      'Lower Back': 48,
+      'Adductors': 48
     }
 
     // 4. Format Muscle Groups Analytics
     const muscleGroups: Record<string, MuscleGroupAnalyticsV3> = {}
-    const defaultMuscles = ['Biceps', 'Triceps', 'Shoulders', 'Chest', 'Back', 'Quads', 'Hamstrings', 'Calves', 'Core', 'Glutes']
     
-    defaultMuscles.forEach(muscle => {
+    // Dynamically query all muscles present in logs or default ones
+    const defaultMuscles = [
+      'Biceps', 
+      'Triceps', 
+      'Shoulders', 
+      'Chest', 
+      'Back', 
+      'Quads', 
+      'Hamstrings', 
+      'Calves', 
+      'Core', 
+      'Glutes',
+      'Forearms',
+      'Traps',
+      'Lower Back'
+    ]
+
+    const allMusclesSet = new Set(defaultMuscles)
+    setLogsData.forEach(set => {
+      const exercise = Array.isArray(set.exercises) ? set.exercises[0] : set.exercises
+      if (exercise && exercise.primary_muscle) {
+        allMusclesSet.add(exercise.primary_muscle)
+      }
+    })
+
+    Array.from(allMusclesSet).forEach(muscle => {
       const vol = volumeList.find((v) => v.primary_muscle === muscle)
       const lt = lastTrained[muscle]
       
@@ -424,16 +452,92 @@ export class AnalyticsService {
 
       group.recentPRCount = totalPRs
       group.strengthTrend = group.exercises.length > 0 ? Math.round((totalStrengthTrendPct / group.exercises.length) * 10) / 10 : 0
+
+      // Generate dynamic data-driven coach insights for this muscle group
+      let coachInsights = ''
+      if (group.exercises.length > 0) {
+        const primaryEx = group.exercises[0]
+        const weeklySets = group.weeklyVolumeSets
+        
+        if (group.recoveryStatus === 'Fatigued') {
+          coachInsights = `High fatigue level detected in your ${muscle}. Reduce intensity and ensure at least 48 hours of recovery before training again.`
+        } else if (primaryEx.progressionTrend === 'Improving') {
+          coachInsights = `Excellent linear progression on ${primaryEx.name} (+${primaryEx.change30Day}kg e1RM over 30 days). Your ${muscle} stimulation is highly effective.`
+        } else if (primaryEx.progressionTrend === 'Declining') {
+          coachInsights = `Progression has stalled or declined on ${primaryEx.name} recently. Consider a tactical deload or substituting with a variation.`
+        } else {
+          coachInsights = `Your weekly ${muscle} volume of ${weeklySets} sets is stable. Continue maintaining progressive overload to push adaptation.`
+        }
+      } else {
+        coachInsights = `No recent training logs found for ${muscle}. Add exercises to this muscle group to establish a performance baseline.`
+      }
+      group.coachInsights = coachInsights
     })
 
-    // 4. Overall Overview Calculations
-    const relativeDevelopment = Object.entries(muscleGroups).map(([name, data]) => ({
-      muscle: name,
-      change: data.strengthTrend
-    })).sort((a, b) => b.change - a.change)
-
-    const allExercisesList = Object.values(muscleGroups).flatMap(g => g.exercises)
+    // 5. Aggregate Legs
+    const legMuscles = ['Quads', 'Hamstrings', 'Calves', 'Glutes', 'Adductors']
+    const legGroupsData = legMuscles.map(m => muscleGroups[m]).filter(Boolean)
     
+    if (legGroupsData.length > 0) {
+      const weeklyVolumeSets = legGroupsData.reduce((acc, g) => acc + g.weeklyVolumeSets, 0)
+      const weeklyVolumeKg = legGroupsData.reduce((acc, g) => acc + g.weeklyVolumeKg, 0)
+      const recentPRCount = legGroupsData.reduce((acc, g) => acc + g.recentPRCount, 0)
+      const exercises = legGroupsData.flatMap(g => g.exercises)
+      
+      const recoveryPercentage = Math.round(
+        legGroupsData.reduce((acc, g) => acc + g.recoveryPercentage, 0) / legGroupsData.length
+      )
+      
+      const recoveryStatus = recoveryPercentage >= 80 ? 'Recovered' : recoveryPercentage > 40 ? 'Recovering' : 'Fatigued'
+      
+      const strengthTrend = legGroupsData.length > 0
+        ? Math.round((legGroupsData.reduce((acc, g) => acc + g.strengthTrend, 0) / legGroupsData.length) * 10) / 10
+        : 0
+
+      // Recompute exercise volume contributions relative to the aggregated Legs group
+      exercises.forEach(ex => {
+        ex.volumeContribution = weeklyVolumeKg > 0 ? Math.round((ex.weeklyVolume / weeklyVolumeKg) * 100) : 0
+      })
+
+      let coachInsights = ''
+      if (exercises.length > 0) {
+        const primaryEx = exercises[0]
+        if (recoveryStatus === 'Fatigued') {
+          coachInsights = 'High fatigue level detected in your legs. Focus on recovery and adjust training density.'
+        } else if (primaryEx.progressionTrend === 'Improving') {
+          coachInsights = `Excellent progress on your leg movements, led by ${primaryEx.name}. Maintain progressive overload.`
+        } else {
+          coachInsights = 'Leg training volume is stable. Ensure deep range of motion and controlled eccentrics.'
+        }
+      } else {
+        coachInsights = 'No leg training data recorded recently.'
+      }
+
+      muscleGroups['Legs'] = {
+        muscleName: 'Legs',
+        recoveryStatus,
+        recoveryPercentage,
+        weeklyVolumeSets,
+        weeklyVolumeKg,
+        strengthTrend,
+        recentPRCount,
+        exercises,
+        coachInsights
+      }
+    }
+
+    // 6. Overall Overview Calculations (excluding Legs to avoid double counting)
+    const relativeDevelopment = Object.entries(muscleGroups)
+      .filter(([name]) => name !== 'Legs')
+      .map(([name, data]) => ({
+        muscle: name,
+        change: data.strengthTrend
+      })).sort((a, b) => b.change - a.change)
+
+    const allExercisesList = Object.entries(muscleGroups)
+      .filter(([name]) => name !== 'Legs')
+      .flatMap(([_, g]) => g.exercises)
+      
     if (allExercisesList.length === 0) {
       return null
     }

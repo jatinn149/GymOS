@@ -2,6 +2,7 @@ import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { ProfileService } from '@/services/profile-service'
 import { ProfileView } from '@/components/dashboard/profile/ProfileView'
+import { ShieldCheck } from 'lucide-react'
 
 export default async function ProfilePage() {
   const user = await getAuthenticatedUser()
@@ -37,15 +38,19 @@ export default async function ProfilePage() {
   }
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-12 pb-32">
-       <header>
-          <div className="text-[10px] font-black text-forest-green tracking-[0.5em] uppercase mb-4 flex items-center gap-4">
-             <div className="w-2 h-2 rounded-full bg-forest-green animate-pulse" />
-             Athlete Command Center
+    <div className="p-4 md:p-8 pt-4 md:pt-6 max-w-[1400px] mx-auto min-h-screen flex flex-col gap-6 pb-24">
+       <header className="flex justify-between items-center border-b border-white/5 pb-4 shrink-0">
+          <div className="flex items-center gap-4">
+             <div className="w-10 h-10 rounded-xl bg-forest-green flex items-center justify-center text-white shadow-[0_0_20px_rgba(34,197,94,0.3)]">
+                <ShieldCheck className="w-6 h-6" />
+             </div>
+             <div>
+                <h1 className="text-3xl md:text-4xl font-heading font-black tracking-tighter uppercase leading-none text-white">
+                   Athlete Command Center
+                </h1>
+                <div className="text-[10px] md:text-xs font-bold text-white/40 uppercase tracking-[0.4em] mt-1.5">GymOS Profile Telemetry</div>
+             </div>
           </div>
-          <h1 className="text-4xl md:text-7xl font-heading font-black tracking-tighter text-white uppercase leading-[0.8]">
-             Athlete <br/><span className="text-white/20">Profile</span>
-          </h1>
        </header>
 
        <ProfileView 

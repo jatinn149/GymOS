@@ -20,12 +20,12 @@ import { Button } from '@/components/ui/button'
 import { createClient } from '@/lib/supabase'
 
 const menuItems = [
-  { icon: LayoutDashboard, label: 'DASHBOARD', href: '/dashboard' },
-  { icon: Dumbbell, label: 'WORKOUTS', href: '/dashboard/workouts' },
-  { icon: Calendar, label: 'HISTORY', href: '/dashboard/history' },
-  { icon: BarChart3, label: 'ANALYTICS', href: '/dashboard/analytics' },
-  { icon: Beaker, label: 'SUPPLEMENTS', href: '/dashboard/supplements' },
-  { icon: Settings, label: 'SETTINGS', href: '/dashboard/settings' },
+  { icon: LayoutDashboard, label: 'Dashboard', href: '/dashboard' },
+  { icon: Dumbbell, label: 'Workouts', href: '/dashboard/workouts' },
+  { icon: Calendar, label: 'History', href: '/dashboard/history' },
+  { icon: BarChart3, label: 'Progress', href: '/dashboard/analytics' },
+  { icon: Beaker, label: 'Recovery', href: '/dashboard/supplements' },
+  { icon: Settings, label: 'Settings', href: '/dashboard/settings' },
 ]
 
 export function Sidebar() {
@@ -96,7 +96,7 @@ export function Sidebar() {
       <div className="mt-auto p-8 border-t border-white/5 space-y-8">
         <div className="space-y-4">
            <div className="flex items-center justify-between text-[8px] font-black text-white/20 uppercase tracking-widest">
-              <span>Core Sync</span>
+              <span>System Sync</span>
               <span className="text-forest-green">ESTABLISHED</span>
            </div>
            <div className="h-0.5 w-full bg-white/5 rounded-full overflow-hidden">
@@ -113,7 +113,7 @@ export function Sidebar() {
           onClick={handleLogout}
         >
           <LogOut className="w-4 h-4 group-hover:rotate-180 transition-transform duration-500" />
-          <span className="text-[10px] font-black tracking-[0.3em] uppercase">Disconnect</span>
+          <span className="text-[10px] font-black tracking-[0.3em] uppercase">Log Out</span>
         </button>
       </div>
     </aside>

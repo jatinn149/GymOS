@@ -5,6 +5,7 @@ import { MissionControl } from '@/components/dashboard/MissionControl'
 import { WorkoutService } from '@/services/workout-service'
 import { RecoveryService } from '@/services/recovery-service'
 import { PRService } from '@/services/pr-service'
+import { seedExercises } from '@/app/dashboard/workouts/seed-action'
 
 export default async function DashboardPage() {
   const user = await getAuthenticatedUser()
@@ -38,9 +39,15 @@ export default async function DashboardPage() {
     .eq('user_id', user.id)
     .limit(1)
 
-  if ((!existingWorkouts || existingWorkouts.length === 0) && userProfile.preferred_split && userProfile.preferred_split !== 'Custom') {
+  const autoLevels = ['beginner', 'intermediate', 'advanced']
+  if ((!existingWorkouts || existingWorkouts.length === 0) && 
+      userProfile.experience_level && 
+      autoLevels.includes(userProfile.experience_level) && 
+      userProfile.preferred_split && 
+      userProfile.preferred_split !== 'Custom') {
     console.log(`[Dashboard] No workouts found for user ${user.id} and split ${userProfile.preferred_split}. Auto-assigning template...`)
     try {
+      await seedExercises()
       await WorkoutService.assignDefaultTemplate(
         supabase,
         user.id,
@@ -51,6 +58,17 @@ export default async function DashboardPage() {
       console.error('[Dashboard] Critical failure during workout template assignment:', err)
     }
   }
+
+  // Get tracking preferences
+  const trackingPrefs = (userProfile?.tracking_preferences as any) || {
+    protein: false,
+    hydration: false,
+    supplements: false,
+    selected_supplements: []
+  }
+
+  const todayStart = new Date()
+  todayStart.setHours(0, 0, 0, 0)
 
   // Fetch All Real Data Metrics in Parallel using user-scoped client
   const [
@@ -68,16 +86,30 @@ export default async function DashboardPage() {
     { data: aiInsights },
     heatmap,
     weeklyVolume,
-    volumeTargets
+    volumeTargets,
+    loggedSupplementsData
   ] = await Promise.all([
     WorkoutService.getWorkoutStreak(supabase, user.id),
     WorkoutService.getConsistencyScore(supabase, user.id, 7),
     WorkoutService.getConsistencyScore(supabase, user.id, 30),
     WorkoutService.getConsistencyScore(supabase, user.id, 90),
     WorkoutService.getRecentPRs(supabase, user.id),
-    RecoveryService.getHydrationToday(supabase, user.id),
-    RecoveryService.getProteinToday(supabase, user.id),
-    WorkoutService.getSupplementLoggedToday(supabase, user.id, 'creatine'),
+    
+    // Hydration Today (Conditional)
+    trackingPrefs.hydration
+      ? RecoveryService.getHydrationToday(supabase, user.id)
+      : Promise.resolve(0),
+      
+    // Protein Today (Conditional)
+    trackingPrefs.protein
+      ? RecoveryService.getProteinToday(supabase, user.id)
+      : Promise.resolve(0),
+      
+    // Creatine Logged (Conditional)
+    (trackingPrefs.supplements && trackingPrefs.selected_supplements.map((s: string) => s.toLowerCase()).includes('creatine'))
+      ? WorkoutService.getSupplementLoggedToday(supabase, user.id, 'creatine')
+      : Promise.resolve(false),
+      
     WorkoutService.getNextWorkout(supabase, user.id, userProfile.preferred_split),
     PRService.getNextPRTarget(supabase, user.id),
     RecoveryService.getReadinessScore(supabase, user.id),
@@ -90,7 +122,16 @@ export default async function DashboardPage() {
       .maybeSingle(),
     RecoveryService.getMuscleRecovery(supabase, user.id),
     WorkoutService.getWeeklyMuscleVolume(supabase, user.id),
-    WorkoutService.getWeeklyVolumeTargets(supabase, user.id)
+    WorkoutService.getWeeklyVolumeTargets(supabase, user.id),
+    
+    // Today's supplement logs (Conditional)
+    trackingPrefs.supplements
+      ? supabase
+          .from('supplement_logs')
+          .select('type')
+          .eq('user_id', user.id)
+          .gte('logged_at', todayStart.toISOString())
+      : Promise.resolve({ data: [] })
   ])
 
   // Calculate Goals using RecoveryService
@@ -103,6 +144,8 @@ export default async function DashboardPage() {
     userProfile.ai_aggressiveness || 'balanced',
     userProfile.hydration_target
   )
+
+  const loggedSupplementsToday = loggedSupplementsData?.data ? loggedSupplementsData.data.map((s: any) => s.type) : []
 
   const dashboardData = {
     streak,
@@ -129,7 +172,8 @@ export default async function DashboardPage() {
     heatmap,
     weeklyVolume,
     volumeTargets,
-    bodyweight: userProfile.current_weight || 0
+    bodyweight: userProfile.current_weight || 0,
+    loggedSupplementsToday
   }
 
   return (

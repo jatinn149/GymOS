@@ -89,7 +89,7 @@ export class RecoveryService {
     allExercises: Exercise[],
     skippedWorkoutsCount: number
   ): RecoveryMetrics {
-    let fatigue = 20 // Base fatigue
+    let fatigue = recentWorkouts.length > 0 ? 20 : 0 // Base fatigue only active if recently trained
     
     // 1. Impact from recent workouts (last 7 days)
     recentWorkouts.forEach(workout => {

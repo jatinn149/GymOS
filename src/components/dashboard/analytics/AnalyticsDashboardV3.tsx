@@ -14,7 +14,22 @@ interface AnalyticsDashboardV3Props {
 export function AnalyticsDashboardV3({ data }: AnalyticsDashboardV3Props) {
   const [activeTab, setActiveTab] = useState('Overview')
   
-  const muscleGroups = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Core']
+  const muscleGroups = [
+    'Chest', 
+    'Back', 
+    'Shoulders', 
+    'Biceps', 
+    'Triceps', 
+    'Forearms',
+    'Core',
+    'Legs',
+    'Quads',
+    'Hamstrings',
+    'Calves',
+    'Glutes',
+    'Traps',
+    'Lower Back'
+  ]
   // Only show tabs for groups that have data
   const availableGroups = muscleGroups.filter(g => data.muscleGroups[g])
   const tabs = ['Overview', ...availableGroups]

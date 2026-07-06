@@ -16,12 +16,35 @@ export class AIService {
         throw new Error('GROQ_API_KEY is not configured.')
       }
 
+      let contextStr = ''
+      if (userSettings) {
+        if (userSettings.goal) contextStr += `Goal: ${userSettings.goal}\n`
+        if (userSettings.experience_level) contextStr += `Experience: ${userSettings.experience_level}\n`
+        if (userSettings.consistency_score !== undefined) contextStr += `Workout Consistency (30D): ${userSettings.consistency_score}%\n`
+        if (userSettings.readiness_score !== undefined) contextStr += `Physiological Readiness: ${userSettings.readiness_score}%\n`
+        if (userSettings.protein_enabled && userSettings.protein_intake !== undefined) {
+          contextStr += `Protein Intake Today: ${userSettings.protein_intake}g / ${userSettings.protein_goal}g\n`
+        }
+        if (userSettings.hydration_enabled && userSettings.hydration_intake !== undefined) {
+          contextStr += `Hydration Today: ${userSettings.hydration_intake}ml / ${userSettings.hydration_goal}ml\n`
+        }
+        if (userSettings.supplements_enabled && userSettings.supplements_taken) {
+          contextStr += `Supplements Logged Today: ${userSettings.supplements_taken.join(', ')}\n`
+        }
+        if (userSettings.recent_prs && userSettings.recent_prs.length > 0) {
+          contextStr += `Recent PRs: ${JSON.stringify(userSettings.recent_prs)}\n`
+        }
+      }
+
       const prompt = `
         You are an elite strength coach. Analyze the workout history and suggest a progressive overload for the next session.
         
         Exercise: ${exerciseName}
         History: ${JSON.stringify(history)}
-        User Mode: ${userSettings.ai_aggressiveness || 'balanced'}
+        User Mode: ${userSettings?.ai_aggressiveness || 'balanced'}
+        
+        Additional User Context:
+        ${contextStr || 'No additional recovery or consistency metrics available.'}
         
         RULES:
         1. Increase weight by NO MORE than 5% for compounds, 2.5kg for isolation.
@@ -29,6 +52,7 @@ export class AIService {
         3. If reps were low, keep weight and aim for more reps.
         4. Suggest 3 sets.
         5. Respond ONLY with valid JSON.
+        6. In the "reasoning" property, incorporate the physiological context (protein, hydration, recovery status, consistency, goal, or experience level) if it is provided. Write a professional, high-impact insight.
         
         OUTPUT FORMAT:
         {

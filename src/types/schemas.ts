@@ -45,7 +45,8 @@ export const WorkoutLogSchema = z.object({
   total_volume: z.number().optional(),
   duration_seconds: z.number().optional(),
   actual_rest_seconds: z.number().optional(),
-  recommended_rest_seconds: z.number().optional()
+  recommended_rest_seconds: z.number().optional(),
+  notes: z.string().nullable().optional()
 })
 
 export type WorkoutLog = z.infer<typeof WorkoutLogSchema>

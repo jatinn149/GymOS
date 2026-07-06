@@ -13,6 +13,7 @@ export function PlateCalculatorPanel({
   onClose: () => void 
 }) {
   const [barWeight, setBarWeight] = useState(20)
+  const [localWeight, setLocalWeight] = useState(targetWeight)
   
   const calculatePlates = (target: number, bar: number) => {
     let remaining = (target - bar) / 2
@@ -20,7 +21,8 @@ export function PlateCalculatorPanel({
     const result: number[] = []
 
     plates.forEach(p => {
-      while (remaining >= p) {
+      // Use epsilon tolerance to avoid floating-point rounding issues
+      while (remaining >= p - 0.01) {
         result.push(p)
         remaining -= p
       }
@@ -28,7 +30,7 @@ export function PlateCalculatorPanel({
     return result
   }
 
-  const plateStack = calculatePlates(targetWeight, barWeight)
+  const plateStack = calculatePlates(localWeight, barWeight)
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center p-4">
@@ -62,9 +64,15 @@ export function PlateCalculatorPanel({
           </div>
 
           <div className="grid grid-cols-2 gap-8 items-center bg-white/[0.02] p-8 rounded-3xl border border-white/5">
-             <div className="text-center space-y-1">
-                <div className="text-[8px] font-black text-white/20 uppercase tracking-widest">Target Load</div>
-                <div className="text-5xl font-heading font-black text-white">{targetWeight}kg</div>
+             <div className="text-center space-y-2">
+                <div className="text-[8px] font-black text-white/20 uppercase tracking-widest">Target Load (KG)</div>
+                <input 
+                   type="number"
+                   value={localWeight || ''}
+                   onChange={(e) => setLocalWeight(parseFloat(e.target.value) || 0)}
+                   className="w-full bg-transparent text-center text-4xl font-heading font-black text-white outline-none border-b border-white/10 focus:border-forest-green transition-all"
+                   placeholder="0"
+                />
              </div>
              <div className="space-y-4">
                 <div className="text-[8px] font-black text-white/20 uppercase tracking-widest text-center">Bar Config</div>
@@ -91,18 +99,26 @@ export function PlateCalculatorPanel({
              </div>
              
              <div className="flex items-center justify-center gap-1 min-h-[120px]">
-                {/* Visual Barbell */}
-                <div className="flex gap-1.5 items-center justify-end flex-1">
-                   {plateStack.slice().reverse().map((p, i) => (
-                      <PlateGraphic key={`left-${i}`} weight={p} side="left" />
-                   ))}
-                </div>
-                <div className="w-4 h-24 bg-white/10 rounded-sm border border-white/10" />
-                <div className="flex gap-1.5 items-center justify-start flex-1">
-                   {plateStack.map((p, i) => (
-                      <PlateGraphic key={`right-${i}`} weight={p} side="right" />
-                   ))}
-                </div>
+                {plateStack.length > 0 ? (
+                   <>
+                      {/* Visual Barbell */}
+                      <div className="flex gap-1.5 items-center justify-end flex-1">
+                         {plateStack.slice().reverse().map((p, i) => (
+                            <PlateGraphic key={`left-${i}`} weight={p} side="left" />
+                         ))}
+                      </div>
+                      <div className="w-4 h-24 bg-white/10 rounded-sm border border-white/10 animate-pulse" />
+                      <div className="flex gap-1.5 items-center justify-start flex-1">
+                         {plateStack.map((p, i) => (
+                            <PlateGraphic key={`right-${i}`} weight={p} side="right" />
+                         ))}
+                      </div>
+                   </>
+                ) : (
+                   <div className="text-[10px] font-black uppercase text-white/20 tracking-[0.2em] select-none text-center py-10">
+                      Bar Only / No Plates Required
+                   </div>
+                )}
              </div>
 
              <div className="flex flex-wrap justify-center gap-4 pt-6 border-t border-white/5">

@@ -4,6 +4,8 @@ import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { WorkoutService } from '@/services/workout-service'
 
+import { seedExercises } from '@/app/dashboard/workouts/seed-action'
+
 export async function completeOnboarding(payload: any) {
   // 1. Verify user session using header-optimized auth helper
   const user = await getAuthenticatedUser()
@@ -34,9 +36,12 @@ export async function completeOnboarding(payload: any) {
 
   console.log('[Action] Profile synced successfully.')
 
-  // Assign default workout template if split != Custom
-  if (payload.preferred_split && payload.preferred_split !== 'Custom') {
+  const autoLevels = ['beginner', 'intermediate', 'advanced']
+  // Assign default workout template if split != Custom and experience_level is supported
+  if (payload.experience_level && autoLevels.includes(payload.experience_level) && payload.preferred_split && payload.preferred_split !== 'Custom') {
     try {
+      console.log('[Action] Running seedExercises to ensure beginner exercises exist...')
+      await seedExercises()
       console.log(`[Action] Assigning default template for split ${payload.preferred_split}...`)
       await WorkoutService.assignDefaultTemplate(
         authClient,

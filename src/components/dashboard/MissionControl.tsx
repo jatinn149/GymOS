@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useTransition } from 'react'
 import Image from 'next/image'
 import { motion } from 'framer-motion'
-import { Activity, Flame, Droplets, Target, Trophy, Brain, Zap, ShieldCheck, ChevronRight, Clock, CheckCircle2, BarChart3 } from 'lucide-react'
+import { Activity, Flame, Droplets, Target, Trophy, Brain, Zap, ShieldCheck, ChevronRight, Clock, CheckCircle2, BarChart3, Loader2, Plus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { RecoveryMetrics, AIRecommendation } from '@/types/schemas'
 import Link from 'next/link'
+import { logProteinAction, logHydrationAction, logSupplementAction, logCreatineAction, undoLastProteinAction } from '@/app/dashboard/supplements/actions'
 
 interface RecentPRItem {
   weight: number
@@ -37,6 +38,7 @@ interface DashboardData {
     current_performance?: string
     target_performance?: string
   }
+  loggedSupplementsToday?: string[]
 }
 
 function HUDPanel({ title, children, className, icon: Icon }: { title: string, children: React.ReactNode, className?: string, icon?: React.ComponentType<{ className?: string }> }) {
@@ -61,6 +63,8 @@ function HUDPanel({ title, children, className, icon: Icon }: { title: string, c
 
 export function MissionControl({ userProfile, data }: { userProfile: { name?: string | null, avatar_url?: string | null } | null | undefined, data: DashboardData }) {
   const [currentTime, setCurrentTime] = useState<string>('')
+  const [proteinInput, setProteinInput] = useState('30')
+  const [isUndoingProtein, startUndoingProtein] = useTransition()
   
   useEffect(() => {
     setCurrentTime(new Date().toLocaleTimeString())
@@ -89,6 +93,202 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
   const hydrationProgress = Math.min(100, (data.hydration.current / data.hydration.goal) * 100)
   const hydrationRemaining = Math.max(0, data.hydration.goal - data.hydration.current)
   const proteinProgress = Math.min(100, (data.protein.current / data.protein.goal) * 100)
+
+  // Tracking Preferences Logic
+  const trackingPrefs = (userProfile as any)?.tracking_preferences || {
+    protein: false,
+    hydration: false,
+    supplements: false,
+    selected_supplements: []
+  }
+
+  const [isLoggingProtein, startLoggingProtein] = useTransition()
+  const [isLoggingHydration, startLoggingHydration] = useTransition()
+  const [isLoggingSupplement, startLoggingSupplement] = useTransition()
+
+  const handleLogProtein = () => {
+    const amount = parseFloat(proteinInput)
+    if (isNaN(amount) || amount <= 0) return
+    startLoggingProtein(async () => {
+      await logProteinAction(amount)
+      setProteinInput('30')
+    })
+  }
+
+  const handleUndoProtein = () => {
+    startUndoingProtein(async () => {
+      await undoLastProteinAction()
+    })
+  }
+
+  const handleAddHydration = (amount: number) => {
+    startLoggingHydration(async () => {
+      await logHydrationAction(amount)
+    })
+  }
+
+  const handleToggleSupplement = (sup: string) => {
+    startLoggingSupplement(async () => {
+      const isLogged = data.loggedSupplementsToday?.map((s: string) => s.toLowerCase()).includes(sup.toLowerCase())
+      if (!isLogged) {
+        if (sup.toLowerCase() === 'creatine') {
+          await logCreatineAction()
+        } else {
+          await logSupplementAction(sup, 1, 'servings')
+        }
+      }
+    })
+  }
+
+  const trackers = [
+    {
+      identifier: 'protein',
+      displayName: 'Protein Tracker',
+      enabled: trackingPrefs.protein,
+      dailyGoal: `${data.protein.goal}g`,
+      currentProgress: `${data.protein.current}g`,
+      completionStatus: data.protein.current >= data.protein.goal,
+      dashboardVisibility: trackingPrefs.protein,
+      render: () => (
+        <HUDPanel title="Protein Tracker" icon={Flame}>
+          <div className="space-y-4">
+            <div className="flex justify-between items-end">
+              <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">Daily Progress</span>
+              <span className="text-xs font-bold text-white">{data.protein.current} / {data.protein.goal}g</span>
+            </div>
+            <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden border border-white/5">
+              <div 
+                className="h-full bg-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.3)] transition-all duration-500"
+                style={{ width: `${proteinProgress}%` }}
+              />
+            </div>
+            <div className="flex gap-2">
+              <input 
+                type="number"
+                placeholder="Grams..."
+                value={proteinInput}
+                onChange={(e) => setProteinInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    handleLogProtein()
+                  }
+                }}
+                className="flex-1 bg-black/50 border border-white/10 rounded-lg p-2 text-xs font-bold outline-none focus:border-orange-500 transition-all text-white placeholder-white/30"
+              />
+              <button
+                type="button"
+                onClick={handleLogProtein}
+                disabled={isLoggingProtein}
+                className="px-4 rounded-lg bg-orange-500 text-white font-bold text-xs hover:bg-orange-500/90 transition-all flex items-center justify-center cursor-pointer"
+              >
+                {isLoggingProtein ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+              </button>
+              {data.protein.current > 0 && (
+                <button
+                  type="button"
+                  onClick={handleUndoProtein}
+                  disabled={isUndoingProtein}
+                  className="px-2.5 rounded-lg border border-white/10 hover:border-white/20 text-white/60 hover:text-white transition-all text-xs font-bold uppercase tracking-wider flex items-center justify-center cursor-pointer"
+                  title="Undo last log"
+                >
+                  {isUndoingProtein ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Undo'}
+                </button>
+              )}
+            </div>
+          </div>
+        </HUDPanel>
+      )
+    },
+    {
+      identifier: 'hydration',
+      displayName: 'Hydration Tracker',
+      enabled: trackingPrefs.hydration,
+      dailyGoal: `${(data.hydration.goal / 1000).toFixed(1)}L`,
+      currentProgress: `${(data.hydration.current / 1000).toFixed(1)}L`,
+      completionStatus: data.hydration.current >= data.hydration.goal,
+      dashboardVisibility: trackingPrefs.hydration,
+      render: () => (
+        <HUDPanel title="Hydration Tracker" icon={Droplets}>
+          <div className="space-y-4">
+            <div className="flex justify-between items-end">
+              <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">Daily Progress</span>
+              <span className="text-xs font-bold text-white">{(data.hydration.current / 1000).toFixed(1)} / {(data.hydration.goal / 1000).toFixed(1)}L</span>
+            </div>
+            <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden border border-white/5">
+              <div 
+                className="h-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.3)] transition-all duration-500"
+                style={{ width: `${hydrationProgress}%` }}
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {[250, 500, 750].map(amount => (
+                <button
+                  key={amount}
+                  onClick={() => handleAddHydration(amount)}
+                  disabled={isLoggingHydration}
+                  className="h-10 hud-border bg-blue-500/10 border-blue-500/20 hover:bg-blue-500/20 text-blue-450 transition-all text-[8px] font-black uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  {isLoggingHydration ? <Loader2 className="w-3 h-3 animate-spin" /> : `+${amount}ml`}
+                </button>
+              ))}
+            </div>
+          </div>
+        </HUDPanel>
+      )
+    },
+    {
+      identifier: 'supplements',
+      displayName: 'Supplements Tracker',
+      enabled: trackingPrefs.supplements,
+      dailyGoal: trackingPrefs.selected_supplements.length,
+      currentProgress: trackingPrefs.selected_supplements.filter((s: string) => data.loggedSupplementsToday?.map((x: string) => x.toLowerCase()).includes(s.toLowerCase())).length,
+      completionStatus: trackingPrefs.selected_supplements.length > 0 && trackingPrefs.selected_supplements.every((s: string) => data.loggedSupplementsToday?.map((x: string) => x.toLowerCase()).includes(s.toLowerCase())),
+      dashboardVisibility: trackingPrefs.supplements,
+      render: () => (
+        <HUDPanel title="Today's Supplements" icon={ShieldCheck}>
+          <div className="space-y-3">
+            {trackingPrefs.selected_supplements.length === 0 ? (
+              <div className="py-4 text-center text-[10px] font-bold text-white/20 uppercase tracking-widest">No supplements selected. Configure in Settings.</div>
+            ) : (
+              <div className="space-y-2 max-h-[140px] overflow-y-auto custom-scrollbar pr-1">
+                {trackingPrefs.selected_supplements.map((sup: string) => {
+                  const isTaken = data.loggedSupplementsToday?.map((s: string) => s.toLowerCase()).includes(sup.toLowerCase())
+                  return (
+                    <div 
+                      key={sup}
+                      onClick={() => !isTaken && handleToggleSupplement(sup)}
+                      className={cn(
+                        "p-3 rounded-lg border flex items-center justify-between transition-all",
+                        isTaken 
+                          ? "bg-forest-green/10 border-forest-green/30 text-forest-green" 
+                          : "bg-white/5 border-white/5 text-white/60 hover:border-white/20 cursor-pointer"
+                      )}
+                    >
+                      <span className="text-xs font-bold uppercase tracking-wider">{sup}</span>
+                      <div className="flex items-center gap-2">
+                        {isLoggingSupplement ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-white/20" />
+                        ) : isTaken ? (
+                          <span className="text-[9px] font-black uppercase tracking-widest bg-forest-green/20 px-2 py-0.5 rounded text-forest-green flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3 text-forest-green" /> Taken
+                          </span>
+                        ) : (
+                          <div className="w-4 h-4 rounded border border-white/30 flex items-center justify-center" />
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </HUDPanel>
+      )
+    }
+  ]
+
+  const enabledTrackers = trackers.filter(t => t.dashboardVisibility)
 
   // VOLUME TARGETS
   const volumeTargets: Record<string, number> = data.volumeTargets || {
@@ -121,9 +321,9 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
              </div>
              <div>
                 <h1 className="text-2xl md:text-4xl font-heading font-black tracking-tighter uppercase leading-none">
-                  COMMAND <span className="text-white/20">CENTER</span>
+                  Dashboard
                 </h1>
-                <div className="text-[8px] md:text-[10px] font-bold text-white/40 uppercase tracking-[0.4em] mt-0.5 md:mt-1 italic">Tactical Operator: {userProfile?.name || 'Ath-01'}</div>
+                <div className="text-[8px] md:text-[10px] font-bold text-white/40 uppercase tracking-[0.4em] mt-0.5 md:mt-1 italic">Athlete: {userProfile?.name || 'Ath-01'}</div>
              </div>
           </div>
         </div>
@@ -162,10 +362,10 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
                      <div className="space-y-1">
                         <div className="text-[8px] font-black text-forest-green uppercase tracking-[0.4em] flex items-center gap-2">
                            <Zap className="w-2.5 h-3 fill-forest-green" /> 
-                           Live Intelligence Feed
+                           Coaching Feed
                         </div>
                         <h2 className="text-2xl md:text-4xl font-heading font-black tracking-tighter leading-none text-white uppercase">
-                          Good Morning, <br/><span className="text-white/40">{userProfile?.name?.split(' ')[0] || 'Athlete'}</span>
+                           Good Morning, <br/><span className="text-white/40">{userProfile?.name?.split(' ')[0] || 'Athlete'}</span>
                         </h2>
                      </div>
                      
@@ -182,7 +382,7 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
 
                      <p className="text-white/40 text-[11px] md:text-sm font-medium leading-relaxed max-w-md uppercase tracking-tight">
                         {data.readiness.readiness_score > 80 
-                          ? "Neural readiness is optimal. Intelligence suggests progressive load increase on primary lifts." 
+                          ? "Recovery is optimal. Ready for a progressive overload increase on primary lifts today." 
                           : "Fatigue detected. Focus on controlled tempo and form over maximal load today."}
                      </p>
 
@@ -192,19 +392,19 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
                            whileTap={{ scale: 0.98 }}
                            className="w-full md:w-auto bg-forest-green text-white px-6 md:px-10 py-3 md:py-5 rounded-sm font-black tracking-[0.3em] text-[10px] transition-all flex items-center justify-center gap-3 uppercase hud-border border-forest-green/50"
                         >
-                           INITIALIZE SESSION <ChevronRight className="w-3 h-3" />
+                           START WORKOUT <ChevronRight className="w-3 h-3" />
                         </motion.button>
                      </Link>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 md:gap-4 h-full">
                      <Link href="/dashboard/supplements" className={cn(
-                          "hud-border p-3 md:p-5 flex flex-col justify-center transition-all group relative overflow-hidden min-h-[80px] md:min-h-[100px]",
-                          data.creatineLogged ? "bg-forest-green/10 border-forest-green/30" : "bg-white/[0.02] hover:bg-white/[0.05]"
-                        )}>
+                           "hud-border p-3 md:p-5 flex flex-col justify-center transition-all group relative overflow-hidden min-h-[80px] md:min-h-[100px]",
+                           data.creatineLogged ? "bg-forest-green/10 border-forest-green/30" : "bg-white/[0.02] hover:bg-white/[0.05]"
+                         )}>
                         <div className="text-[7px] md:text-[8px] font-black text-white/20 uppercase tracking-widest mb-1 md:mb-2">Supplement</div>
                         <div className={cn("text-xs md:text-lg font-heading font-black transition-colors", data.creatineLogged ? "text-forest-green" : "text-white group-hover:text-forest-green")}>
-                           {data.creatineLogged ? "CREATINE LOGGED" : "PENDING LOG"}
+                           {data.creatineLogged ? "CREATINE LOGGED" : "LOG CREATINE"}
                         </div>
                         {data.creatineLogged && (
                            <CheckCircle2 className="absolute top-2 right-2 w-3 h-3 text-forest-green" />
@@ -214,7 +414,7 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
                      <Link href="/dashboard/supplements" className="hud-border bg-white/[0.02] hover:bg-white/[0.05] p-3 md:p-5 flex flex-col justify-center group relative transition-all min-h-[80px] md:min-h-[100px]">
                         <div className="text-[7px] md:text-[8px] font-black text-white/20 uppercase tracking-widest mb-1 md:mb-2">Hydration</div>
                         <div className="text-lg md:text-2xl font-heading font-black">{(hydrationRemaining/1000).toFixed(1)}L <span className="text-[7px] md:text-[10px] text-white/20 tracking-widest uppercase">Left</span></div>
-                     </Link>
+                      </Link>
 
                      <Link href="/dashboard/supplements" className="hud-border bg-white/[0.02] hover:bg-white/[0.05] p-3 md:p-5 flex flex-col justify-center group relative transition-all min-h-[80px] md:min-h-[100px]">
                         <div className="text-[7px] md:text-[8px] font-black text-white/20 uppercase tracking-widest mb-1 md:mb-2">Protein</div>
@@ -233,11 +433,11 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
 
             {/* SECONDARY INTEL GRID */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
-               <HUDPanel title="Neural Insight" icon={Brain}>
+               <HUDPanel title="AI Coach" icon={Brain}>
                   {!data.aiInsight ? (
                      <div className="py-6 md:py-10 text-center space-y-4">
                         <Zap className="w-6 h-6 md:w-8 md:h-8 text-white/5 mx-auto" />
-                        <p className="text-[9px] md:text-[10px] font-bold text-white/20 uppercase tracking-widest">Awaiting Post-Session Analysis</p>
+                        <p className="text-[9px] md:text-[10px] font-bold text-white/20 uppercase tracking-widest">Awaiting Post-Workout Analysis</p>
                      </div>
                   ) : (
                      <div className="space-y-4 md:space-y-6">
@@ -247,7 +447,7 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
                         </div>
                         <div className="flex gap-4">
                            <div className="px-3 py-1 bg-forest-green/10 border border-forest-green/20 rounded text-[7px] md:text-[8px] font-black text-forest-green uppercase tracking-widest">
-                              Confidence: {data.aiInsight.confidence_score}%
+                               Confidence: {data.aiInsight.confidence_score}%
                            </div>
                         </div>
                      </div>
@@ -266,7 +466,7 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
                      <div className="py-6 md:py-10 text-center space-y-4">
                         <Activity className="w-6 h-6 md:w-8 md:h-8 text-white/5 mx-auto" />
                         <p className="text-[9px] md:text-[10px] font-bold text-white/20 uppercase tracking-widest leading-relaxed">
-                           Need at least 2 completed sessions.
+                           Need at least 2 completed workouts.
                         </p>
                      </div>
                   ) : (
@@ -303,7 +503,7 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
             </div>
 
             {/* PHYSIOLOGICAL RECOVERY MATRIX */}
-            <HUDPanel title="Physiological Recovery Matrix" icon={Target}>
+            <HUDPanel title="Muscle Recovery" icon={Target}>
                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   {Object.entries(data.heatmap).map(([muscle, heatData]) => (
                      <div key={muscle} className="hud-border bg-white/[0.01] p-3 space-y-2">
@@ -341,58 +541,66 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
                   </div>
                   <div className="text-center">
                      <div className="text-5xl font-heading font-black text-white leading-none">{data.streak}</div>
-                     <div className="text-[10px] font-black text-white/20 uppercase tracking-[0.4em] mt-2">Active Sequence</div>
+                     <div className="text-[10px] font-black text-white/20 uppercase tracking-[0.4em] mt-2">Active Streak</div>
                   </div>
                </div>
             </HUDPanel>
 
-            <HUDPanel title="Recovery Telemetry" icon={Activity}>
-               <div className="space-y-8 py-2">
-                  {/* PROTEIN DISPLAY */}
-                  <div className="space-y-4">
-                     <div className="flex justify-between items-end">
-                        <div className="flex items-center gap-2">
-                           <Flame className="w-4 h-4 text-orange-500" />
-                           <span className="text-xs font-bold uppercase tracking-widest">Protein</span>
-                        </div>
-                        <div className="text-[10px] font-black text-white/40 uppercase tracking-widest">{data.protein.current} / {data.protein.goal}g</div>
-                     </div>
-                     <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden border border-white/5">
-                        <motion.div 
-                           initial={{ width: 0 }}
-                           animate={{ width: `${proteinProgress}%` }}
-                           className="h-full bg-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.3)]"
-                        />
-                     </div>
+            {enabledTrackers.length > 0 ? (
+               enabledTrackers.map(tracker => (
+                  <div key={tracker.identifier} className="space-y-6">
+                     {tracker.render()}
                   </div>
-
-                  {/* HYDRATION DISPLAY */}
-                  <div className="space-y-4">
-                     <div className="flex justify-between items-end">
-                        <div className="flex items-center gap-2">
-                           <Droplets className="w-4 h-4 text-blue-500" />
-                           <span className="text-xs font-bold uppercase tracking-widest">Hydration</span>
+               ))
+            ) : (
+               <HUDPanel title="Daily Recovery" icon={Activity}>
+                  <div className="space-y-8 py-2">
+                     {/* PROTEIN DISPLAY */}
+                     <div className="space-y-4">
+                        <div className="flex justify-between items-end">
+                           <div className="flex items-center gap-2">
+                              <Flame className="w-4 h-4 text-orange-500" />
+                              <span className="text-xs font-bold uppercase tracking-widest">Protein</span>
+                           </div>
+                           <div className="text-[10px] font-black text-white/40 uppercase tracking-widest">{data.protein.current} / {data.protein.goal}g</div>
                         </div>
-                        <div className="text-[10px] font-black text-white/40 uppercase tracking-widest">{(data.hydration.current / 1000).toFixed(1)} / {(data.hydration.goal / 1000).toFixed(1)}L</div>
+                        <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden border border-white/5">
+                           <motion.div 
+                              initial={{ width: 0 }}
+                              animate={{ width: `${proteinProgress}%` }}
+                              className="h-full bg-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.3)]"
+                           />
+                        </div>
                      </div>
-                     <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden border border-white/5">
-                        <motion.div 
-                           initial={{ width: 0 }}
-                           animate={{ width: `${hydrationProgress}%` }}
-                           className="h-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.3)]"
-                        />
+
+                     {/* HYDRATION DISPLAY */}
+                     <div className="space-y-4">
+                        <div className="flex justify-between items-end">
+                           <div className="flex items-center gap-2">
+                              <Droplets className="w-4 h-4 text-blue-500" />
+                              <span className="text-xs font-bold uppercase tracking-widest">Hydration</span>
+                           </div>
+                           <div className="text-[10px] font-black text-white/40 uppercase tracking-widest">{(data.hydration.current / 1000).toFixed(1)} / {(data.hydration.goal / 1000).toFixed(1)}L</div>
+                        </div>
+                        <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden border border-white/5">
+                           <motion.div 
+                              initial={{ width: 0 }}
+                              animate={{ width: `${hydrationProgress}%` }}
+                              className="h-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.3)]"
+                           />
+                        </div>
                      </div>
+
+                     <Link href="/dashboard/supplements">
+                        <button className="w-full h-12 hud-border bg-white/[0.02] hover:bg-white/[0.05] transition-all text-[8px] font-black uppercase tracking-[0.3em] text-white/40 hover:text-white">
+                           Access Recovery Tracker
+                        </button>
+                     </Link>
                   </div>
+               </HUDPanel>
+            )}
 
-                  <Link href="/dashboard/supplements">
-                     <button className="w-full h-12 hud-border bg-white/[0.02] hover:bg-white/[0.05] transition-all text-[8px] font-black uppercase tracking-[0.3em] text-white/40 hover:text-white">
-                        Access Recovery Command Center
-                     </button>
-                  </Link>
-               </div>
-            </HUDPanel>
-
-            <HUDPanel title="Weekly Volume Command" icon={BarChart3}>
+            <HUDPanel title="Weekly Volume" icon={BarChart3}>
                <div className="space-y-4">
                   {Object.entries(volumeTargets).map(([muscle, target]) => {
                      const current = data.weeklyVolume[muscle] || 0
@@ -401,7 +609,7 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
                         <div key={muscle} className="space-y-1">
                            <div className="flex justify-between items-center text-[8px] font-black uppercase tracking-widest">
                               <span className="text-white/40">{muscle}</span>
-                              <span className={cn(percent >= 100 ? "text-forest-green" : "text-white/20")}>{current} / {target} SETS</span>
+                              <span className={cn(percent >= 100 ? "text-forest-green" : "text-white/20")}>{current} / {target} Sets</span>
                            </div>
                            <div className="h-1 w-full bg-white/5 rounded-full overflow-hidden flex">
                               <div 
@@ -415,26 +623,26 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
                </div>
             </HUDPanel>
 
-            <HUDPanel title="Operational History: Recent PRs" icon={Trophy}>
+            <HUDPanel title="Recent Personal Records" icon={Trophy}>
                <div className="space-y-4">
                   {data.recentPRs.length === 0 ? (
-                      <div className="py-4 text-center text-[10px] font-bold text-white/10 uppercase tracking-widest">Awaiting breakthroughs...</div>
-                   ) : (
-                      data.recentPRs.slice(0, 5).map((pr, i) => {
-                         const exercise = Array.isArray(pr.exercises) ? pr.exercises[0] : pr.exercises
-                         return (
-                            <div key={i} className="flex justify-between items-center hud-border bg-white/[0.01] p-3 transition-colors hover:bg-white/[0.03]">
-                               <div className="space-y-0.5">
-                                  <div className="text-[8px] font-black text-white/20 uppercase leading-none truncate max-w-[150px]">{exercise?.name || 'Unknown'}</div>
-                                  <div className="text-xs font-bold text-white uppercase">{pr.weight}KG x {pr.reps}</div>
-                               </div>
-                               <div className="text-forest-green">
-                                  <Trophy className="w-3 h-3" />
+                       <div className="py-4 text-center text-[10px] font-bold text-white/10 uppercase tracking-widest">Awaiting breakthroughs...</div>
+                    ) : (
+                       data.recentPRs.slice(0, 5).map((pr, i) => {
+                          const exercise = Array.isArray(pr.exercises) ? pr.exercises[0] : pr.exercises
+                          return (
+                             <div key={i} className="flex justify-between items-center hud-border bg-white/[0.01] p-3 transition-colors hover:bg-white/[0.03]">
+                                <div className="space-y-0.5">
+                                   <div className="text-[8px] font-black text-white/20 uppercase leading-none truncate max-w-[150px]">{exercise?.name || 'Unknown'}</div>
+                                   <div className="text-xs font-bold text-white uppercase">{pr.weight}KG x {pr.reps}</div>
                                 </div>
-                            </div>
-                         )
-                      })
-                   )}
+                                <div className="text-forest-green">
+                                   <Trophy className="w-3 h-3" />
+                                 </div>
+                             </div>
+                          )
+                       })
+                    )}
                </div>
             </HUDPanel>
 
@@ -446,7 +654,7 @@ export function MissionControl({ userProfile, data }: { userProfile: { name?: st
          <div className="flex flex-col sm:flex-row gap-2 sm:gap-6 items-center">
             <div className="flex items-center gap-2">
                <div className="w-1.5 h-1.5 rounded-full bg-forest-green animate-pulse shadow-[0_0_10px_rgba(34,197,94,1)]" />
-               <span className="text-[8px] font-black text-white/40 uppercase tracking-widest">Neural Link Synchronized</span>
+               <span className="text-[8px] font-black text-white/40 uppercase tracking-widest">System Synced</span>
             </div>
             <div className="flex items-center gap-2">
                <Clock className="w-3 h-3" />

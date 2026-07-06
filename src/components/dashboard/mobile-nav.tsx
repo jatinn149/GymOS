@@ -15,11 +15,11 @@ import {
 import { cn } from '@/lib/utils'
 
 const menuItems = [
-  { icon: LayoutDashboard, label: 'Home', href: '/dashboard' },
-  { icon: Dumbbell, label: 'Train', href: '/dashboard/workouts' },
-  { icon: Beaker, label: 'Recover', href: '/dashboard/supplements' },
-  { icon: BarChart3, label: 'Data', href: '/dashboard/analytics' },
-  { icon: Calendar, label: 'Log', href: '/dashboard/history' },
+  { icon: LayoutDashboard, label: 'Dashboard', href: '/dashboard' },
+  { icon: Dumbbell, label: 'Workouts', href: '/dashboard/workouts' },
+  { icon: Beaker, label: 'Recovery', href: '/dashboard/supplements' },
+  { icon: BarChart3, label: 'Progress', href: '/dashboard/analytics' },
+  { icon: Calendar, label: 'History', href: '/dashboard/history' },
 ]
 
 export function MobileNav() {

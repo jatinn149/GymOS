@@ -24,6 +24,12 @@ export interface Database {
           ai_aggressiveness: 'conservative' | 'balanced' | 'aggressive'
           created_at: string
           updated_at: string
+          tracking_preferences: {
+            protein: boolean
+            hydration: boolean
+            supplements: boolean
+            selected_supplements: string[]
+          } | null
         }
         Insert: {
           id: string
@@ -39,6 +45,12 @@ export interface Database {
           ai_aggressiveness?: 'conservative' | 'balanced' | 'aggressive'
           created_at?: string
           updated_at?: string
+          tracking_preferences?: {
+            protein: boolean
+            hydration: boolean
+            supplements: boolean
+            selected_supplements: string[]
+          } | null
         }
         Update: {
           id?: string
@@ -54,6 +66,12 @@ export interface Database {
           ai_aggressiveness?: 'conservative' | 'balanced' | 'aggressive'
           created_at?: string
           updated_at?: string
+          tracking_preferences?: {
+            protein: boolean
+            hydration: boolean
+            supplements: boolean
+            selected_supplements: string[]
+          } | null
         }
       }
       exercises: {

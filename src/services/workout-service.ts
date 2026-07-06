@@ -33,37 +33,86 @@ export class WorkoutService {
       })
     )
 
-    console.log(`[WorkoutService] Invoking save_workout_session_atomic for log: ${validatedLog.id} with ${allSets.length} sets...`)
+    console.log(`[WorkoutService] Client-side saving session log: ${validatedLog.id} with ${allSets.length} sets...`)
 
-    const { data: logId, error: rpcError } = await supabase.rpc(
-      'save_workout_session_atomic',
-      {
-        p_log_id: validatedLog.id,
-        p_user_id: validatedLog.user_id,
-        p_workout_id: validatedLog.workout_id || null,
-        p_duration_seconds: validatedLog.duration_seconds || 0,
-        p_actual_rest_seconds: validatedLog.actual_rest_seconds || 0,
-        p_recommended_rest_seconds: validatedLog.recommended_rest_seconds || 0,
-        p_sets: allSets
+    // Idempotency check: check if log already exists
+    const { data: existingLog, error: checkError } = await supabase
+      .from('workout_logs')
+      .select('id')
+      .eq('id', validatedLog.id)
+      .maybeSingle()
+
+    if (checkError) {
+      console.error('[WorkoutService] Error checking log existence:', checkError)
+      throw checkError
+    }
+
+    const logId = validatedLog.id!
+
+    if (!existingLog) {
+      // 1. Insert Workout Log
+      const { error: logInsertError } = await supabase
+        .from('workout_logs')
+        .insert({
+          id: logId,
+          user_id: validatedLog.user_id,
+          workout_id: validatedLog.workout_id || null,
+          duration_seconds: validatedLog.duration_seconds || 0,
+          actual_rest_seconds: validatedLog.actual_rest_seconds || 0,
+          recommended_rest_seconds: validatedLog.recommended_rest_seconds || 0,
+          started_at: new Date(Date.now() - (validatedLog.duration_seconds || 0) * 1000).toISOString(),
+          ended_at: new Date().toISOString()
+        })
+
+      if (logInsertError) {
+        console.error('[WorkoutService] Error inserting workout log:', logInsertError)
+        throw logInsertError
       }
-    )
 
-    if (rpcError) {
-      console.error('[WorkoutService] Atomic Save RPC Error:', rpcError)
-      throw rpcError
+      // 2. Insert Set Logs in bulk
+      const dbSets = allSets.map(set => ({
+        workout_log_id: logId,
+        exercise_id: set.exercise_id,
+        set_number: set.set_number,
+        weight: set.weight,
+        reps: set.reps,
+        rpe: set.rpe,
+        rir: set.rir,
+        set_type: set.set_type,
+        is_pr: set.is_pr,
+        is_completed: true,
+        notes: set.notes,
+        group_id: set.group_id,
+        group_type: set.group_type,
+        group_order: set.group_order
+      }))
+
+      if (dbSets.length > 0) {
+        const { error: setsInsertError } = await supabase
+          .from('set_logs')
+          .insert(dbSets)
+
+        if (setsInsertError) {
+          console.error('[WorkoutService] Error inserting set logs:', setsInsertError)
+          throw setsInsertError
+        }
+      }
     }
 
     // Compute total volume in JS for completed sets
     const totalVolume = allSets.reduce((acc, set) => acc + (Number(set.weight) * Number(set.reps) || 0), 0)
 
-    // Update the workout log with the computed total volume
+    // Update the workout log with the computed total volume and notes
     const { error: updateError } = await supabase
       .from('workout_logs')
-      .update({ total_volume: totalVolume })
+      .update({ 
+        total_volume: totalVolume,
+        notes: validatedLog.notes || null
+      })
       .eq('id', logId)
 
     if (updateError) {
-      console.error('[WorkoutService] Error updating total volume for log:', updateError)
+      console.error('[WorkoutService] Error updating total volume and notes for log:', updateError)
     }
 
     return {
@@ -131,6 +180,30 @@ export class WorkoutService {
 
     const mostLogged = Object.entries(counts).sort((a, b) => b[1].count - a[1].count)[0]
     return mostLogged ? { id: mostLogged[0], name: mostLogged[1].name } : null
+  }
+
+  static async getMostTrainedMuscleGroup(supabase: SupabaseClient, userId: string): Promise<string> {
+    const adminClient = await createAdminClient()
+    const { data, error } = await adminClient
+      .from('set_logs')
+      .select(`
+        exercises!inner(primary_muscle),
+        workout_logs!inner(user_id)
+      `)
+      .eq('workout_logs.user_id', userId)
+
+    if (error || !data || data.length === 0) return 'N/A'
+
+    const counts: Record<string, number> = {}
+    data.forEach((log: any) => {
+      const muscle = log.exercises?.primary_muscle
+      if (muscle) {
+        counts[muscle] = (counts[muscle] || 0) + 1
+      }
+    })
+
+    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1])
+    return sorted[0]?.[0] || 'N/A'
   }
 
   static async getConsistencyScore(supabase: SupabaseClient, userId: string, days = 30): Promise<number> {
@@ -321,8 +394,15 @@ export class WorkoutService {
           name, 
           split_day,
           workout_exercises (
+            id,
             exercise_id,
-            exercises (name)
+            default_sets,
+            default_reps,
+            order,
+            group_id,
+            group_type,
+            group_order,
+            exercises (name, primary_muscle, category, difficulty_level)
           )
         `)
         .eq('user_id', userId)
@@ -340,8 +420,15 @@ export class WorkoutService {
           name, 
           split_day,
           workout_exercises (
+            id,
             exercise_id,
-            exercises (name)
+            default_sets,
+            default_reps,
+            order,
+            group_id,
+            group_type,
+            group_order,
+            exercises (name, primary_muscle, category, difficulty_level)
           )
         `)
         .eq('user_id', userId)
@@ -359,10 +446,26 @@ export class WorkoutService {
     
     return {
       ...workout,
-      exercises: workout.workout_exercises.map((we: any) => ({
-        id: we.exercise_id,
-        name: we.exercises?.name || 'Unknown Exercise'
-      }))
+      exercises: (workout.workout_exercises || [])
+        .sort((a: any, b: any) => (a.order || 0) - (b.order || 0))
+        .map((we: any) => {
+          const joinedEx = we.exercises || we.exercise
+          const exData = Array.isArray(joinedEx) ? joinedEx[0] : joinedEx
+          return {
+            id: we.exercise_id,
+            instanceId: we.id,
+            name: exData?.name || 'Protocol Pattern',
+            primary_muscle: exData?.primary_muscle || 'Optimized',
+            category: exData?.category || 'isolation',
+            difficulty_level: exData?.difficulty_level || 1,
+            exercise_type: (exData as any)?.exercise_type || (exData?.name?.toLowerCase().includes('barbell') ? 'barbell' : 'machine'),
+            sets: we.default_sets,
+            reps: we.default_reps,
+            group_id: we.group_id,
+            group_type: we.group_type,
+            group_order: we.group_order
+          }
+        })
     }
   }
 
@@ -509,7 +612,25 @@ export class WorkoutService {
   }
 
   static async getWeeklyVolumeTargets(supabase: SupabaseClient, userId: string): Promise<Record<string, number>> {
-    return {
+    // Fetch experience level and goal to personalize targets
+    let experienceLevel = 'intermediate'
+    let goal = 'hypertrophy'
+    try {
+      const { data } = await supabase
+        .from('users')
+        .select('experience_level, goal')
+        .eq('id', userId)
+        .maybeSingle()
+      if (data) {
+        experienceLevel = data.experience_level || 'intermediate'
+        goal = data.goal || 'hypertrophy'
+      }
+    } catch (e) {
+      console.warn('[WorkoutService] Failed to fetch user experience level for volume targets, using defaults:', e)
+    }
+
+    // Base volume targets (sets per week) for intermediate hypertrophy
+    const baseTargets: Record<string, number> = {
       'Chest': 12,
       'Back': 12,
       'Quads': 10,
@@ -519,6 +640,27 @@ export class WorkoutService {
       'Triceps': 8,
       'Calves': 6
     }
+
+    // Scale based on experience level
+    let scale = 1.0
+    if (experienceLevel === 'beginner') scale = 0.8
+    else if (experienceLevel === 'advanced') scale = 1.2
+    else if (experienceLevel === 'elite') scale = 1.4
+
+    // Adjust based on goal
+    if (goal === 'strength') {
+      // Lower volume, higher intensity/load focuses
+      scale *= 0.9
+    } else if (goal === 'endurance') {
+      scale *= 1.1
+    }
+
+    const scaledTargets: Record<string, number> = {}
+    Object.entries(baseTargets).forEach(([muscle, target]) => {
+      scaledTargets[muscle] = Math.round(target * scale)
+    })
+
+    return scaledTargets
   }
 
   static async getWorkoutStreakData(supabase: SupabaseClient, userId: string): Promise<{ currentStreak: number; longestStreak: number }> {
@@ -612,6 +754,22 @@ export class WorkoutService {
   ) {
     if (!preferredSplit || preferredSplit === 'Custom') return;
 
+    // Check if the user already has workouts to prevent duplicate generation
+    const { data: existingWorkouts, error: checkError } = await supabase
+      .from('workouts')
+      .select('id')
+      .eq('user_id', userId)
+      .limit(1);
+
+    if (checkError) {
+      console.error('[WorkoutService] Error checking existing workouts:', checkError);
+    }
+
+    if (existingWorkouts && existingWorkouts.length > 0) {
+      console.log(`[WorkoutService] User ${userId} already has workouts. Skipping template assignment.`);
+      return;
+    }
+
     // 1. Format split and level
     const split = preferredSplit as SplitType;
     const level = (experienceLevel 
@@ -629,7 +787,7 @@ export class WorkoutService {
     // 2. Fetch all exercises from DB to get their UUIDs
     const { data: dbExercises, error: exercisesError } = await supabase
       .from('exercises')
-      .select('id, name, primary_muscle, category, difficulty_level, exercise_type')
+      .select('id, name, primary_muscle, category, difficulty_level')
 
     if (exercisesError || !dbExercises || dbExercises.length === 0) {
       console.error('[WorkoutService] Failed to load exercises for template mapping:', exercisesError || '0 exercises returned from DB. Check SELECT RLS policies on exercises table.');

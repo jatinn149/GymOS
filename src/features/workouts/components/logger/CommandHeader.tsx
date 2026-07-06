@@ -11,6 +11,7 @@ interface CommandHeaderProps {
   exerciseProgress: number
   workoutProgress: number
   restTime: number
+  duration: number
   isResting: boolean
   formatTime: (s: number) => string
   onAbort: () => void
@@ -24,6 +25,7 @@ export function CommandHeader({
   exerciseProgress, 
   workoutProgress, 
   restTime,
+  duration,
   isResting,
   formatTime,
   onAbort,
@@ -80,14 +82,14 @@ export function CommandHeader({
             isResting ? "bg-forest-green/10 border-forest-green/40 shadow-[0_0_30px_rgba(34,197,94,0.1)]" : "bg-white/5 border-white/10"
           )}>
             <div className="text-[7px] md:text-[8px] font-black text-white/20 uppercase tracking-[0.3em] mb-1 flex items-center gap-1">
-              <Clock className={cn("w-2.5 h-2.5", isResting && "text-forest-green animate-pulse")} />
-              {isResting ? 'Rest' : 'Active'}
+               <Clock className={cn("w-2.5 h-2.5", isResting && "text-forest-green animate-pulse")} />
+               {isResting ? 'Rest' : 'Active'}
             </div>
             <div className={cn(
               "text-xl md:text-4xl font-heading font-black tabular-nums leading-none tracking-tighter",
               isResting ? "text-forest-green" : "text-white"
             )}>
-              {formatTime(restTime)}
+              {formatTime(isResting ? restTime : duration)}
             </div>
           </div>
           

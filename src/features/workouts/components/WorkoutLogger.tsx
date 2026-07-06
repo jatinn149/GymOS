@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useActiveWorkout } from '@/stores/use-active-workout'
 import { WorkoutService } from '@/services/workout-service'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
 import { finishWorkoutAnalysis } from '@/app/dashboard/workouts/active/analysis-action'
@@ -28,6 +28,7 @@ import { TacticalTools } from './logger/TacticalTools'
 import { NextExercisePreview } from './logger/NextExercisePreview'
 import { PlateCalculatorPanel } from './logger/PlateCalculatorPanel'
 import { SwapExercisePalette } from './logger/SwapExercisePalette'
+import { AIRecommendationView } from './AIRecommendationView'
 
 import {
   Dialog,
@@ -39,6 +40,7 @@ import {
 export function WorkoutLogger() {
   const router = useRouter()
   const supabase = createClient()
+  const queryClient = useQueryClient()
   
   const { 
     groups, 
@@ -51,7 +53,9 @@ export function WorkoutLogger() {
     setExerciseSets,
     setActiveGroup,
     setActiveSet,
-    resetWorkout
+    resetWorkout,
+    addSetToExercise,
+    removeSetFromExercise
   } = useActiveWorkout()
   
   const [duration, setDuration] = useState(0)
@@ -149,14 +153,12 @@ export function WorkoutLogger() {
   useEffect(() => {
     const prevHistory = exerciseContext?.prev
     if (prevHistory && currentExercise && activeSetIndex === 0) {
-      // Avoid loops by returning early if this exercise instance has already been prefilled
       if (lastPrefilledExerciseId.current === currentExercise.id) {
         return
       }
 
       const isUntouched = currentExercise.sets.every((s: { weight: number; is_completed: boolean }) => s.weight === 0 && !s.is_completed)
       if (isUntouched && prevHistory.length > 0) {
-        // Record prefill immediately to lock out subsequent updates from triggering the effect
         lastPrefilledExerciseId.current = currentExercise.id
         
         currentExercise.sets.forEach((set: { weight: number }, sIdx: number) => {
@@ -174,9 +176,9 @@ export function WorkoutLogger() {
     const type = currentExercise?.exercise_type
     const isCompound = currentExercise?.category?.toLowerCase() === 'compound'
     
-    let time = 60 // Default Isolation/Machine
-    if (type === 'barbell') time = 180 // Elite recovery for primary lifts
-    else if (isCompound) time = 120 // Standard compound recovery
+    let time = 60
+    if (type === 'barbell') time = 180
+    else if (isCompound) time = 120
     
     setRestTime(time)
     setTotalRestRecommended(prev => prev + time)
@@ -186,20 +188,16 @@ export function WorkoutLogger() {
   const handleCompleteSet = () => {
     if (!currentSet) return
     
-    // 1. Mark current set as completed in the store
     updateSet(activeGroupIndex, activeExInGroup, activeSetIndex, { is_completed: true })
     
-    // 2. Progression Logic
     const isLastExInGroup = activeExInGroup === currentGroup.exercises.length - 1
     const isLastSetInEx = activeSetIndex === currentExercise.sets.length - 1
 
     if (currentGroup.groupType === 'straight_set') {
-       // Trigger rest sync after every set
        startRest()
        if (!isLastSetInEx) {
           setActiveSet(activeSetIndex + 1)
        } else {
-          // Move to next exercise group
           if (activeGroupIndex < groups.length - 1) {
              setActiveGroup(activeGroupIndex + 1)
           } else {
@@ -207,19 +205,14 @@ export function WorkoutLogger() {
           }
        }
     } else {
-       // SUPERSET / CIRCUIT FLOW
        if (!isLastExInGroup) {
-          // A1 -> A2 (Transition without timer)
           setActiveExInGroup(activeExInGroup + 1)
        } else {
-          // Finished full round (e.g., A2 done) -> Trigger recovery sync
           startRest()
           if (!isLastSetInEx) {
-             // Loop back to A1 for the next round
              setActiveExInGroup(0)
              setActiveSet(activeSetIndex + 1)
           } else {
-             // Entire group completed
              if (activeGroupIndex < groups.length - 1) {
                 setActiveGroup(activeGroupIndex + 1)
              } else {
@@ -231,15 +224,24 @@ export function WorkoutLogger() {
   }
 
   const handleMatchPrevious = () => {
-    const prev = exerciseContext?.prev?.[activeSetIndex]
-    if (prev) {
-      updateSet(activeGroupIndex, activeExInGroup, activeSetIndex, { weight: prev.weight, reps: prev.reps })
+    const prevHistory = exerciseContext?.prev
+    if (prevHistory && prevHistory.length > 0) {
+      const prev = prevHistory[activeSetIndex] || prevHistory[prevHistory.length - 1]
+      if (prev) {
+        updateSet(activeGroupIndex, activeExInGroup, activeSetIndex, { weight: prev.weight, reps: prev.reps })
+      }
     }
   }
 
   const handleGenerateWarmup = () => {
-    const baseWeight = currentSet?.weight || exerciseContext?.stats?.bestWeight || 0
-    if (baseWeight === 0) return
+    if (!currentExercise) return
+    const hasWarmups = currentExercise.sets.some((s: any) => s.set_type === 'warmup')
+    if (hasWarmups) return
+
+    let baseWeight = currentSet?.weight || exerciseContext?.stats?.bestWeight || 0
+    if (baseWeight === 0) {
+      baseWeight = 20 // Default fallback weight for new users with no logs
+    }
 
     const warmups = [
       { weight: Math.round((baseWeight * 0.5) / 2.5) * 2.5, reps: 10 },
@@ -271,7 +273,8 @@ export function WorkoutLogger() {
         duration_seconds: duration,
         actual_rest_seconds: totalRestTaken,
         recommended_rest_seconds: totalRestRecommended,
-        ended_at: new Date().toISOString()
+        ended_at: new Date().toISOString(),
+        notes: sessionNotes
       }
       const saved = await WorkoutService.saveWorkoutSession(supabase, finalLog, flatEx)
       finishWorkoutAnalysis(saved.id, finalLog.user_id!).catch((err) => {
@@ -280,7 +283,11 @@ export function WorkoutLogger() {
       return saved
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['workouts'] })
+      queryClient.invalidateQueries({ queryKey: ['nextWorkout'] })
+      queryClient.invalidateQueries({ queryKey: ['athlete-stats'] })
       resetWorkout()
+      router.refresh()
       router.push('/dashboard')
     },
     onError: (err: unknown) => alert('Sync Failed: ' + ((err as Error).message || 'Unknown'))
@@ -299,6 +306,7 @@ export function WorkoutLogger() {
         exerciseProgress={exerciseProgress}
         workoutProgress={workoutProgress}
         restTime={restTime}
+        duration={duration}
         isResting={isResting}
         formatTime={formatTime}
         onAbort={() => setIsAbortDialogOpen(true)}
@@ -314,6 +322,7 @@ export function WorkoutLogger() {
             <ExecutionPanel 
               currentSet={currentSet}
               currentExercise={currentExercise}
+              activeSetIndex={activeSetIndex}
               prevPerformance={exerciseContext?.prev?.[activeSetIndex]}
               aiTarget={{ weight: (exerciseContext?.prev?.[activeSetIndex]?.weight || 0) + 2.5, reps: currentSet?.reps }}
               plateauRisk={15}
@@ -322,6 +331,21 @@ export function WorkoutLogger() {
               onAdjustMetric={(metric, delta, isAbsolute) => adjustSetMetric(activeGroupIndex, activeExInGroup, activeSetIndex, metric, delta, isAbsolute)}
               onCompleteSet={handleCompleteSet}
               onMatchPrevious={handleMatchPrevious}
+              onSelectSet={(sIdx) => setActiveSet(sIdx)}
+              onAddSet={() => addSetToExercise(activeGroupIndex, activeExInGroup)}
+              onRemoveSet={(sIdx) => {
+                 removeSetFromExercise(activeGroupIndex, activeExInGroup, sIdx)
+                 const totalSets = currentExercise.sets.length
+                 if (sIdx >= totalSets - 1) {
+                    setActiveSet(Math.max(0, totalSets - 2))
+                 }
+              }}
+            />
+
+            {/* REAL-TIME AI RECOMMENDED INTEL */}
+            <AIRecommendationView 
+              exerciseId={currentExercise.exercise_id} 
+              exerciseName={currentExercise.name} 
             />
 
             {/* ZONE 3: TACTICAL TOOLS */}
@@ -355,7 +379,7 @@ export function WorkoutLogger() {
             
             {/* ZONE 4: NEXT PREVIEW */}
             <section className="space-y-4">
-               <div className="text-[10px] font-black text-white/20 uppercase tracking-[0.4em] ml-2 italic">Objective Queue</div>
+               <div className="text-[10px] font-black text-white/20 uppercase tracking-[0.4em] ml-2 italic">Next Exercises</div>
                <NextExercisePreview 
                  nextExercise={groups[activeGroupIndex + 1]?.exercises[0]} 
                  totalRemaining={groups.length - activeGroupIndex - 1}
@@ -366,7 +390,7 @@ export function WorkoutLogger() {
             <div className="hud-border glass-dark p-8 rounded-[2.5rem] space-y-6 hidden lg:block overflow-y-auto max-h-[50vh] custom-scrollbar">
                <div className="flex items-center gap-3 mb-2">
                   <BarChart3 className="w-4 h-4 text-forest-green" />
-                  <span className="text-[10px] font-black text-white/40 uppercase tracking-[0.3em]">Operational Sequence</span>
+                  <span className="text-[10px] font-black text-white/40 uppercase tracking-[0.3em]">Workout Plan</span>
                </div>
                <div className="space-y-3">
                   {groups.map((group, idx) => {
@@ -415,7 +439,7 @@ export function WorkoutLogger() {
                 <span className="text-sm font-black tabular-nums">{formatTime(restTime)}</span>
               </div>
               <div className="flex flex-col">
-                <span className="text-[10px] font-black text-forest-green uppercase tracking-widest">Recovery Sync</span>
+                <span className="text-[10px] font-black text-forest-green uppercase tracking-widest">Rest Timer</span>
                 <span className="text-[7px] text-white/20 font-bold uppercase">Preparing for Set {activeSetIndex + 1}</span>
               </div>
             </div>
@@ -440,14 +464,14 @@ export function WorkoutLogger() {
 
       <Dialog open={isNotesOpen} onOpenChange={setIsNotesOpen}>
         <DialogContent className="glass-dark border-white/10">
-          <DialogTitle className="uppercase font-black text-xl">Session Notes</DialogTitle>
+          <DialogTitle className="uppercase font-black text-xl">Workout Notes</DialogTitle>
           <textarea 
              value={sessionNotes}
              onChange={(e) => setSessionNotes(e.target.value)}
              className="w-full bg-transparent border border-white/5 p-4 text-xs font-medium outline-none focus:border-forest-green/30 transition-all min-h-[200px] resize-none uppercase tracking-tighter"
-             placeholder="Capture mechanical insights..."
+             placeholder="Write workout notes..."
            />
-           <Button onClick={() => setIsNotesOpen(false)} className="bg-forest-green h-12 uppercase font-black tracking-widest">Finalize Note</Button>
+           <Button onClick={() => setIsNotesOpen(false)} className="bg-forest-green h-12 uppercase font-black tracking-widest">Save Note</Button>
         </DialogContent>
       </Dialog>
     </div>
@@ -466,10 +490,10 @@ function FinishDialog({ isOpen, onClose, onConfirm, isPending }: FinishDialogPro
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-md glass-dark border-white/10 p-12 text-center hud-border">
         <Trophy className="w-12 h-12 text-forest-green mx-auto mb-6" />
-        <DialogTitle className="text-3xl font-heading font-black text-white uppercase mb-4">Sync Session?</DialogTitle>
-        <DialogDescription className="text-white/40 uppercase text-[10px] mb-8">All performance metrics will be finalized in core history.</DialogDescription>
+        <DialogTitle className="text-3xl font-heading font-black text-white uppercase mb-4">Finish Workout?</DialogTitle>
+        <DialogDescription className="text-white/40 uppercase text-[10px] mb-8">All stats will be saved to your history.</DialogDescription>
         <Button onClick={onConfirm} disabled={isPending} className="w-full h-16 bg-forest-green text-white font-black uppercase tracking-[0.4em] text-[10px] rounded-none">
-          {isPending ? "Syncing..." : "Finalize Intelligence"}
+          {isPending ? "Saving..." : "Save Workout"}
         </Button>
       </DialogContent>
     </Dialog>
@@ -487,8 +511,8 @@ function AbortDialog({ isOpen, onClose, onConfirm }: AbortDialogProps) {
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-md glass-dark border-white/10 p-12 text-center hud-border">
         <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-6" />
-        <DialogTitle className="text-3xl font-heading font-black text-white uppercase mb-4">Abort Session?</DialogTitle>
-        <Button onClick={onConfirm} className="w-full h-14 bg-red-500 text-white font-black uppercase tracking-[0.4em] text-[10px] rounded-none">Confirm Termination</Button>
+        <DialogTitle className="text-3xl font-heading font-black text-white uppercase mb-4">End Workout?</DialogTitle>
+        <Button onClick={onConfirm} className="w-full h-14 bg-red-500 text-white font-black uppercase tracking-[0.4em] text-[10px] rounded-none">End Workout</Button>
       </DialogContent>
     </Dialog>
   )

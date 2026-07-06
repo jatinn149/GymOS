@@ -105,3 +105,58 @@ export async function generateRecoveryInsightAction() {
   revalidatePath('/dashboard/supplements')
   return { success: true, insight }
 }
+
+export async function logSupplementAction(type: string, amount: number = 1, unit: string = 'servings') {
+  const user = await getAuthenticatedUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const supabase = await createClient()
+  const { error } = await supabase.from('supplement_logs').insert({
+    user_id: user.id,
+    type: type,
+    amount: amount,
+    unit: unit,
+    logged_at: new Date().toISOString()
+  })
+
+  if (error) return { error: error.message }
+  
+  revalidatePath('/dashboard/supplements')
+  revalidatePath('/dashboard')
+  return { success: true }
+}
+
+export async function undoLastProteinAction() {
+  const user = await getAuthenticatedUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const supabase = await createClient()
+  
+  // Find the last protein log for the user logged today
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  const { data, error: fetchError } = await supabase
+    .from('protein_logs')
+    .select('id')
+    .eq('user_id', user.id)
+    .gte('logged_at', today.toISOString())
+    .order('logged_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (fetchError) return { error: fetchError.message }
+  if (!data) return { error: 'No logs found to undo' }
+
+  // Delete that log
+  const { error: deleteError } = await supabase
+    .from('protein_logs')
+    .delete()
+    .eq('id', data.id)
+
+  if (deleteError) return { error: deleteError.message }
+
+  revalidatePath('/dashboard/supplements')
+  revalidatePath('/dashboard')
+  return { success: true }
+}

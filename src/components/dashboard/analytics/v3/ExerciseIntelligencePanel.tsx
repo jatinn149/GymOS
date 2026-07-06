@@ -54,7 +54,7 @@ export function ExerciseIntelligencePanel({ exercise, onClose }: { exercise: Exe
             <div className="glass rounded-3xl p-6 border-white/5 bg-white/[0.02]">
               <p className="text-xs font-black text-muted-foreground uppercase tracking-widest mb-2">Lifetime PR</p>
               <div className="flex items-end gap-3">
-                <h4 className="text-4xl sm:text-5xl font-black text-yellow-400">{exercise.bestE1RMEver}</h4>
+                <h4 className="text-4xl sm:text-5xl font-black text-yellow-400">{exercise.bestWeightEver}</h4>
                 <span className="text-lg font-bold text-muted-foreground mb-1">kg</span>
               </div>
             </div>

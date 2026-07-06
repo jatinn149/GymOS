@@ -84,10 +84,10 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
              return updated
           })
         } else {
-          setError(res.error || "Failed to log creatine. System sync error.")
+          setError(res.error || "Failed to log creatine. Please try again.")
         }
       } catch (err: any) {
-        setError(err.message || "Critical System Error: Connection Failed")
+        setError(err.message || "Connection error. Please try again.")
       }
     })
   }
@@ -111,10 +111,10 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
           setShowCustomProtein(false)
           setCustomProtein('')
         } else {
-          setError(res.error || "Failed to log protein. System sync error.")
+          setError(res.error || "Failed to log protein. Please try again.")
         }
       } catch (err: any) {
-        setError(err.message || "Critical System Error: Connection Failed")
+        setError(err.message || "Connection error. Please try again.")
       }
     })
   }
@@ -136,10 +136,10 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
              return updated
           })
         } else {
-          setError(res.error || "Failed to log hydration. System sync error.")
+          setError(res.error || "Failed to log hydration. Please try again.")
         }
       } catch (err: any) {
-        setError(err.message || "Critical System Error: Connection Failed")
+        setError(err.message || "Connection error. Please try again.")
       }
     })
   }
@@ -197,33 +197,33 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
            <div className="relative z-10 space-y-8 md:space-y-10">
               <div className="flex items-center gap-4">
                  <div className="w-2 h-2 rounded-full bg-forest-green animate-pulse" />
-                 <h2 className="text-[10px] font-black uppercase tracking-[0.5em] text-white/40">Today&apos;s Protocol</h2>
+                 <h2 className="text-[10px] font-black uppercase tracking-[0.5em] text-white/40">Today&apos;s Recovery</h2>
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 md:gap-12">
                  <ProtocolMetric 
                     label="Creatine" 
-                    value={data.creatine.isLogged ? "OPTIMIZED" : "PENDING"} 
-                    subValue={data.creatine.isLogged ? "Logged" : "Not Logged"}
+                    value={data.creatine.isLogged ? "COMPLETE" : "PENDING"} 
+                    subValue={data.creatine.isLogged ? "Done" : "Not Logged"}
                     status={data.creatine.isLogged ? "success" : "pending"}
                     icon={<Beaker className="w-4 h-4 md:w-5 md:h-5" />}
                  />
                  <ProtocolMetric 
                     label="Protein" 
-                    value={`${data.protein.percentage}%`} 
+                    value={data.protein.percentage >= 100 ? "COMPLETE" : `${data.protein.percentage}%`} 
                     subValue={`${data.protein.current} / ${data.protein.goal}g`}
                     status={data.protein.percentage >= 100 ? "success" : "pending"}
                     icon={<Flame className="w-4 h-4 md:w-5 md:h-5" />}
                  />
                  <ProtocolMetric 
                     label="Hydration" 
-                    value={`${data.hydration.percentage}%`} 
+                    value={data.hydration.percentage >= 100 ? "COMPLETE" : `${data.hydration.percentage}%`} 
                     subValue={`${(data.hydration.current / 1000).toFixed(1)} / ${(data.hydration.goal / 1000).toFixed(1)}L`}
                     status={data.hydration.percentage >= 100 ? "success" : "pending"}
                     icon={<Droplets className="w-4 h-4 md:w-5 md:h-5" />}
                  />
                  <ProtocolMetric 
-                    label="Recovery Status" 
+                    label="Recovery Score" 
                     value={`${data.status.score}%`} 
                     subValue={getScoreLabel(data.status.score)}
                     status={data.status.score >= 80 ? "success" : "pending"}
@@ -249,11 +249,11 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
                     <h3 className="text-2xl md:text-3xl font-bold">Creatine</h3>
                     <div className="flex flex-wrap items-center gap-2 md:gap-4 mt-2">
                        {data.creatine.isLogged ? (
-                         <div className="flex items-center gap-2 text-forest-green text-[10px] font-black uppercase tracking-widest">
-                            <Check className="w-4 h-4" /> Logged today
-                         </div>
+                          <div className="flex items-center gap-2 text-forest-green text-[10px] font-black uppercase tracking-widest">
+                             <Check className="w-4 h-4" /> Logged today
+                          </div>
                        ) : (
-                         <div className="text-white/20 text-[10px] font-black uppercase tracking-widest italic">Neural Saturation Required</div>
+                          <div className="text-white/20 text-[10px] font-black uppercase tracking-widest italic">Not logged today</div>
                        )}
                        <div className="hidden md:block h-4 w-px bg-white/5" />
                        <div className="text-white/40 text-[10px] font-black uppercase tracking-widest">{data.creatine.streak} Day Streak</div>
@@ -283,7 +283,7 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
                        <Flame className="w-6 h-6 md:w-8 md:h-8 text-orange-500" />
                     </div>
                     <div>
-                       <h3 className="text-xl md:text-2xl font-bold">Protein Adherence</h3>
+                       <h3 className="text-xl md:text-2xl font-bold">Protein Intake</h3>
                        <p className="text-[10px] font-black uppercase tracking-widest text-white/20 mt-1">Target: {data.protein.goal}g (BW × {data.user?.protein_multiplier || 1.8}g)</p>
                     </div>
                  </div>
@@ -348,7 +348,7 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
                        <Droplets className="w-6 h-6 md:w-8 md:h-8 text-blue-500" />
                     </div>
                     <div>
-                       <h3 className="text-xl md:text-2xl font-bold">Hydration Status</h3>
+                       <h3 className="text-xl md:text-2xl font-bold">Hydration</h3>
                        <p className="text-[10px] font-black uppercase tracking-widest text-white/20 mt-1">Goal: {(data.hydration.goal / 1000).toFixed(1)}L (Profile Optimized)</p>
                     </div>
                  </div>
@@ -378,22 +378,22 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
            <div className="glass p-6 md:p-10 rounded-[2.5rem] border-white/5 space-y-6 md:space-y-10">
               <div className="flex items-center gap-4">
                  <TrendingUp className="w-5 h-5 text-forest-green" />
-                 <h3 className="text-lg md:text-xl font-bold uppercase tracking-widest">Weekly Performance Analytics</h3>
+                 <h3 className="text-lg md:text-xl font-bold uppercase tracking-widest">Weekly Progress</h3>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6">
                  <AnalyticsMetric 
-                    label="Creatine Consistency" 
+                    label="Creatine Intake" 
                     value={`${data.creatine.streak} / 30`} 
                     subLabel="Current Streak"
                  />
                  <AnalyticsMetric 
-                    label="Protein Adherence" 
+                    label="Protein Intake" 
                     value={`${data.protein.current}g`} 
                     subLabel="Daily Intake"
                  />
                  <AnalyticsMetric 
-                    label="Hydration Adherence" 
+                    label="Hydration" 
                     value={`${(data.hydration.current / 1000).toFixed(1)}L`} 
                     subLabel="Daily Intake"
                  />
@@ -407,7 +407,7 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
            
            {/* RECOVERY SUPPORT SCORE */}
            <div className="glass p-6 md:p-10 rounded-[2.5rem] border-white/5 space-y-8">
-              <div className="text-[10px] font-black uppercase tracking-[0.3em] text-white/40">Recovery Adherence</div>
+              <div className="text-[10px] font-black uppercase tracking-[0.3em] text-white/40">Recovery Score</div>
               <div className="flex flex-col items-center justify-center py-4 md:py-6">
                  <div className="relative">
                     <svg className="w-40 h-40 md:w-48 md:h-48 -rotate-90">
@@ -440,7 +440,7 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
               <div className="flex items-center justify-between">
                  <div className="flex items-center gap-3">
                     <Brain className="w-4 h-4 md:w-5 md:h-5 text-forest-green" />
-                    <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white/60">Recovery Insight</span>
+                    <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white/60">AI Coaching</span>
                  </div>
                  {!data.insight && (
                     <button 
@@ -448,21 +448,20 @@ export function RecoveryCommandCenter({ initialData }: { initialData: RecoveryDa
                        disabled={isGeneratingAI}
                        className="text-[8px] font-black uppercase tracking-widest text-forest-green hover:text-emerald-green transition-colors disabled:opacity-50"
                     >
-                       {isGeneratingAI ? "Processing..." : "Generate Analysis"}
+                       {isGeneratingAI ? "Processing..." : "Get Insights"}
                     </button>
                  )}
               </div>
               <div className="relative">
                  <div className="absolute -left-4 md:-left-6 top-0 bottom-0 w-1 bg-forest-green/20" />
                  <p className="text-xs md:text-sm font-medium leading-relaxed italic text-white/80 pl-2">
-                    {data.insight || "Collecting more data to provide your next recovery intelligence update. Click generate to analyze today's performance."}
+                    {data.insight || "Collecting more data to provide your next recovery intelligence update. Click get insights to analyze today's workout recovery."}
                  </p>
               </div>
               <div className="flex items-center gap-2 text-[8px] font-black uppercase tracking-widest text-white/20">
-                 <AlertCircle className="w-3 h-3 flex-shrink-0" /> Updated Daily based on session load
+                 <AlertCircle className="w-3 h-3 flex-shrink-0" /> Updated daily based on workout intensity
               </div>
            </div>
-
         </div>
       </div>
     </div>

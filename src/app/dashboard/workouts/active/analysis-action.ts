@@ -1,6 +1,11 @@
 'use server'
 
 import { createClient, getAuthenticatedUser } from '@/utils/supabase/server'
+import { ProfileService } from '@/services/profile-service'
+import { AIService } from '@/services/ai-service'
+import { RecoveryService } from '@/services/recovery-service'
+import { WorkoutService } from '@/services/workout-service'
+import { PRService } from '@/services/pr-service'
 
 export async function finishWorkoutAnalysis(workoutLogId: string, userId: string) {
   // 1. Authenticate user session using header-optimized helper
@@ -77,15 +82,76 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
     }
   }
 
+  // Load user details for context building
+  const { data: userProfile } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle()
+
+  const trackingPrefs = (userProfile?.tracking_preferences as any) || {
+    protein: false,
+    hydration: false,
+    supplements: false,
+    selected_supplements: []
+  }
+
+  // Gather additional context parallelly
+  const todayStart = new Date()
+  todayStart.setHours(0, 0, 0, 0)
+
+  const [proteinToday, hydrationToday, loggedSups, consistencyScore, recentPRs] = await Promise.all([
+    trackingPrefs.protein ? RecoveryService.getProteinToday(supabase, userId) : Promise.resolve(0),
+    trackingPrefs.hydration ? RecoveryService.getHydrationToday(supabase, userId) : Promise.resolve(0),
+    trackingPrefs.supplements
+      ? supabase
+          .from('supplement_logs')
+          .select('type')
+          .eq('user_id', userId)
+          .gte('logged_at', todayStart.toISOString())
+      : Promise.resolve({ data: [] }),
+    WorkoutService.getConsistencyScore(supabase, userId, 30),
+    PRService.getRecentPRs(supabase, userId, 3)
+  ])
+
+  const weight = userProfile?.current_weight || 80
+  const proteinGoal = RecoveryService.calculateProteinGoal(weight, userProfile?.protein_multiplier || 1.8)
+  const hydrationGoal = RecoveryService.calculateHydrationGoal(
+    weight, 
+    userProfile?.hydration_multiplier || 35,
+    'medium',
+    userProfile?.ai_aggressiveness || 'balanced',
+    userProfile?.hydration_target
+  )
+
+  const supplementsTaken = loggedSups?.data ? loggedSups.data.map((s: any) => s.type) : []
+
+  const richUserSettings = {
+    ai_aggressiveness: userProfile?.ai_aggressiveness || 'balanced',
+    goal: userProfile?.goal || 'strength',
+    experience_level: userProfile?.experience_level || 'intermediate',
+    protein_enabled: trackingPrefs.protein,
+    protein_intake: proteinToday,
+    protein_goal: proteinGoal,
+    hydration_enabled: trackingPrefs.hydration,
+    hydration_intake: hydrationToday,
+    hydration_goal: hydrationGoal,
+    supplements_enabled: trackingPrefs.supplements,
+    supplements_taken: supplementsTaken,
+    recent_prs: recentPRs,
+    consistency_score: consistencyScore,
+    readiness_score: 80 // baseline fallback
+  }
+
   const recommendations = []
   let plateauDetected = false
-  
-  for (const [exId, exSets] of Object.entries(exerciseGroups)) {
+
+  const promises = Object.entries(exerciseGroups).map(async ([exId, exSets]) => {
     const exName = exSets[0].exercises.name
     const avgReps = exSets.reduce((acc, s) => acc + s.reps, 0) / exSets.length
     const maxWeight = Math.max(...exSets.map(s => s.weight))
     
-    // Plateau Detection Logic: Check last 3 sessions for this exercise
+    // Fetch exercise history
     const { data: history } = await supabase
       .from('set_logs')
       .select('weight, reps, workout_logs!inner(started_at)')
@@ -95,8 +161,15 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
       .order('created_at', { ascending: false })
       .limit(10)
 
+    const historyFormatted = (history || []).map(h => ({
+      date: (Array.isArray(h.workout_logs) ? h.workout_logs[0]?.started_at : (h.workout_logs as any)?.started_at) || new Date().toISOString(),
+      weight: h.weight,
+      reps: h.reps
+    }))
+
+    // Calculate baseline heuristic first (our fallback)
     let isPlateau = false
-    if (history && history.length >= 6) { // rough approximation of ~3 sessions if 2 sets per session
+    if (history && history.length >= 6) {
        const historicalWeights = history.map(h => h.weight)
        const highestHistorical = Math.max(...historicalWeights)
        if (maxWeight <= highestHistorical && avgReps <= history[0].reps) {
@@ -104,39 +177,56 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
           plateauDetected = true
        }
     }
-    
+
+    let fallbackRec;
     if (isPlateau) {
-      recommendations.push({
-        user_id: userId,
-        workout_log_id: workoutLogId,
-        exercise_name: exName,
+      fallbackRec = {
         overload_type: 'intensity',
         recommendation: [{ weight: maxWeight, reps: Math.max(1, Math.floor(avgReps * 0.7)) }],
         reasoning: `Plateau Alert: Consider a deload or substitution for ${exName}. Load and volume have stagnated.`,
         confidence_score: 95
-      })
+      }
     } else if (avgReps >= 10) {
-      recommendations.push({
-        user_id: userId,
-        workout_log_id: workoutLogId,
-        exercise_name: exName,
+      fallbackRec = {
         overload_type: 'weight',
         recommendation: [{ weight: maxWeight + 2.5, reps: Math.floor(avgReps) }],
         reasoning: `Completed ${exSets.length} sets at ${maxWeight}kg averaging ${avgReps.toFixed(1)} reps, exceeding volume threshold. Increase load.`,
         confidence_score: 92
-      })
+      }
     } else {
-      recommendations.push({
-        user_id: userId,
-        workout_log_id: workoutLogId,
-        exercise_name: exName,
+      fallbackRec = {
         overload_type: 'reps',
         recommendation: [{ weight: maxWeight, reps: Math.floor(avgReps) + 1 }],
         reasoning: `Currently averaging ${avgReps.toFixed(1)} reps. Neural adaptation phase active. Aim for +1 rep.`,
         confidence_score: 88
-      })
+      }
     }
-  }
+
+    // Try calling AIService.generateRecommendation for true AI insight
+    try {
+      const aiRec = await AIService.generateRecommendation(exName, historyFormatted, richUserSettings)
+      return {
+        user_id: userId,
+        workout_log_id: workoutLogId,
+        exercise_name: exName,
+        overload_type: aiRec.overload_type,
+        recommendation: aiRec.recommendation,
+        reasoning: aiRec.reasoning,
+        confidence_score: aiRec.confidence_score
+      }
+    } catch (err) {
+      console.warn(`[analysis-action] AI Coach generation failed for ${exName}, using fallback:`, err)
+      return {
+        user_id: userId,
+        workout_log_id: workoutLogId,
+        exercise_name: exName,
+        ...fallbackRec
+      }
+    }
+  })
+
+  const resolvedRecommendations = await Promise.all(promises)
+  recommendations.push(...resolvedRecommendations)
 
   // 5. Update recovery (Deload Engine Logic)
   const readiness = plateauDetected ? 40 : Math.max(70 - (workingSets.length * 2), 50)
@@ -170,6 +260,28 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
 
   if (dbRecs.length > 0) {
     await supabase.from('ai_recommendations').insert(dbRecs)
+  }
+
+  // 6. Trigger achievement evaluation and persistence
+  try {
+    const stats = await ProfileService.getAthleteStats(supabase, userId)
+    
+    // Fetch currently persisted achievements first
+    const { data: dbAchievements } = await supabase
+      .from('user_achievements')
+      .select('achievement_id')
+      .eq('user_id', userId)
+
+    const dbMap = new Map<string, string>()
+    if (dbAchievements) {
+      dbAchievements.forEach((r: { achievement_id: string }) => {
+        dbMap.set(r.achievement_id, '')
+      })
+    }
+
+    await ProfileService.evaluateAndPersistAchievements(supabase, userId, stats, dbMap)
+  } catch (achError) {
+    console.error('[analysis-action] Error triggering achievement evaluation post-workout:', achError)
   }
 
   return { 

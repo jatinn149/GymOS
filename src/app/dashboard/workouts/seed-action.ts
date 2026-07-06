@@ -60,6 +60,24 @@ export async function seedExercises() {
     { name: 'Single Arm Cable Row', primary_muscle: 'Back', secondary_muscles: ['Biceps'], difficulty_level: 2, category: 'compound', movement_pattern: 'pull' },
     { name: 'Lat Pullover', primary_muscle: 'Back', secondary_muscles: ['Triceps'], difficulty_level: 2, category: 'isolation', movement_pattern: 'isolation' },
     { name: 'Chest Supported Row', primary_muscle: 'Back', secondary_muscles: ['Biceps'], difficulty_level: 2, category: 'compound', movement_pattern: 'pull' },
+
+    // ADDITIONAL BEGINNER EXERCISES
+    { name: 'Barbell Back Squat', primary_muscle: 'Quads', secondary_muscles: ['Glutes', 'Hamstrings'], difficulty_level: 3, category: 'compound', movement_pattern: 'squat' },
+    { name: 'Leg Press', primary_muscle: 'Quads', secondary_muscles: ['Glutes', 'Hamstrings'], difficulty_level: 2, category: 'compound', movement_pattern: 'squat' },
+    { name: 'Romanian Deadlift', primary_muscle: 'Hamstrings', secondary_muscles: ['Glutes', 'Lower Back'], difficulty_level: 3, category: 'compound', movement_pattern: 'hinge' },
+    { name: 'Leg Curl', primary_muscle: 'Hamstrings', secondary_muscles: [], difficulty_level: 1, category: 'isolation', movement_pattern: 'isolation' },
+    { name: 'Seated Cable Row', primary_muscle: 'Back', secondary_muscles: ['Biceps'], difficulty_level: 2, category: 'compound', movement_pattern: 'pull' },
+    { name: 'Assisted Pull-up', primary_muscle: 'Back', secondary_muscles: ['Biceps'], difficulty_level: 2, category: 'compound', movement_pattern: 'pull' },
+    { name: 'Dumbbell Curl', primary_muscle: 'Biceps', secondary_muscles: [], difficulty_level: 1, category: 'isolation', movement_pattern: 'isolation' },
+    { name: 'EZ Bar Curl', primary_muscle: 'Biceps', secondary_muscles: [], difficulty_level: 1, category: 'isolation', movement_pattern: 'isolation' },
+    { name: 'Cable Curl', primary_muscle: 'Biceps', secondary_muscles: [], difficulty_level: 1, category: 'isolation', movement_pattern: 'isolation' },
+    { name: 'Machine Chest Press', primary_muscle: 'Chest', secondary_muscles: ['Front Delts', 'Triceps'], difficulty_level: 2, category: 'compound', movement_pattern: 'push' },
+    { name: 'Tricep Overhead Rope Extension', primary_muscle: 'Triceps', secondary_muscles: [], difficulty_level: 2, category: 'isolation', movement_pattern: 'isolation' },
+    { name: 'Overhead Rope Extension', primary_muscle: 'Triceps', secondary_muscles: [], difficulty_level: 2, category: 'isolation', movement_pattern: 'isolation' },
+    { name: 'Skull Crushers', primary_muscle: 'Triceps', secondary_muscles: [], difficulty_level: 3, category: 'isolation', movement_pattern: 'isolation' },
+    { name: 'Upright Row', primary_muscle: 'Shoulders', secondary_muscles: ['Traps'], difficulty_level: 3, category: 'compound', movement_pattern: 'pull' },
+    { name: 'Push-ups', primary_muscle: 'Chest', secondary_muscles: ['Front Delts', 'Triceps'], difficulty_level: 1, category: 'compound', movement_pattern: 'push' },
+    { name: 'Straight Arm Pulldown', primary_muscle: 'Back', secondary_muscles: [], difficulty_level: 2, category: 'isolation', movement_pattern: 'isolation' }
   ]
 
   console.log(`[Seed] Starting idempotent seed for ${exercises.length} exercises...`)

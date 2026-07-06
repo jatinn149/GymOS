@@ -9,6 +9,7 @@ import { PlateArchitectInline } from './PlateArchitectInline'
 interface ExecutionPanelProps {
   currentSet: any
   currentExercise: any
+  activeSetIndex: number
   prevPerformance?: any
   aiTarget?: any
   plateauRisk: number
@@ -17,11 +18,15 @@ interface ExecutionPanelProps {
   onAdjustMetric: (metric: 'weight' | 'reps', delta: number, isAbsolute?: boolean) => void
   onCompleteSet: () => void
   onMatchPrevious: () => void
+  onSelectSet: (index: number) => void
+  onAddSet: () => void
+  onRemoveSet: (index: number) => void
 }
 
 export function ExecutionPanel({
   currentSet,
   currentExercise,
+  activeSetIndex,
   prevPerformance,
   aiTarget,
   plateauRisk,
@@ -29,7 +34,10 @@ export function ExecutionPanel({
   onUpdateSet,
   onAdjustMetric,
   onCompleteSet,
-  onMatchPrevious
+  onMatchPrevious,
+  onSelectSet,
+  onAddSet,
+  onRemoveSet
 }: ExecutionPanelProps) {
   const isBarbell = currentExercise?.exercise_type === 'barbell' || currentExercise?.name?.toLowerCase().includes('barbell')
 
@@ -83,13 +91,59 @@ export function ExecutionPanel({
 
       {/* CORE LOGGING CONTROLS */}
       <div className="glass-dark p-6 md:p-10 rounded-[2.5rem] border-white/10 shadow-2xl space-y-8">
+         {/* SET SELECTOR TABS & SET MODIFIERS */}
+         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-6">
+            <div className="flex flex-wrap gap-2 items-center">
+               {currentExercise?.sets.map((set: any, sIdx: number) => {
+                  const isActive = sIdx === activeSetIndex
+                  const isCompleted = set.is_completed
+                  return (
+                     <button
+                        key={sIdx}
+                        onClick={() => onSelectSet(sIdx)}
+                        className={cn(
+                           "px-3.5 py-2 rounded-xl border text-[10px] font-black transition-all flex items-center gap-2 min-h-[36px]",
+                           isActive 
+                              ? "bg-forest-green border-forest-green text-white shadow-lg shadow-forest-green/20" 
+                              : isCompleted
+                                 ? "bg-forest-green/10 border-forest-green/20 text-forest-green hover:bg-forest-green/20"
+                                 : "bg-white/5 border-white/10 text-white/40 hover:bg-white/10"
+                        )}
+                     >
+                        SET {sIdx + 1}
+                        {isCompleted && <Check className="w-3 h-3 text-forest-green" />}
+                     </button>
+                  )
+               })}
+            </div>
+            
+            <div className="flex gap-2">
+               <button 
+                  type="button"
+                  onClick={onAddSet}
+                  className="px-4 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-[10px] font-black uppercase tracking-widest text-white/60 transition-all min-h-[36px]"
+               >
+                  + Add Set
+               </button>
+               {currentExercise?.sets.length > 1 && (
+                  <button 
+                     type="button"
+                     onClick={() => onRemoveSet(activeSetIndex)}
+                     className="px-4 py-2 rounded-xl border border-red-500/20 bg-red-500/5 hover:bg-red-500/10 text-[10px] font-black uppercase tracking-widest text-red-500 transition-all min-h-[36px]"
+                  >
+                     Delete Set
+                  </button>
+               )}
+            </div>
+         </div>
+
          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 md:gap-12">
             
             {/* WEIGHT INPUT */}
             <div className="space-y-4">
                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.4em] ml-2">Load (KG)</label>
                <div className="relative group">
-                  <div className="absolute inset-0 bg-forest-green/5 blur-2xl rounded-full opacity-0 group-focus-within:opacity-100 transition-opacity" />
+                  <div className="absolute inset-0 bg-forest-green/5 blur-2xl rounded-full opacity-0 group-focus-within:opacity-100 transition-opacity pointer-events-none" />
                   <input 
                     type="number"
                     value={currentSet?.weight || ''}
@@ -97,7 +151,7 @@ export function ExecutionPanel({
                     className="w-full h-20 md:h-32 bg-white/[0.02] border-b-4 border-white/10 focus:border-forest-green outline-none text-center text-5xl md:text-7xl font-heading font-black tabular-nums transition-all relative z-10"
                     placeholder="0"
                   />
-                  <div className="flex justify-center gap-2 mt-4">
+                  <div className="flex justify-center gap-2 mt-4 relative z-20">
                      {[-5, -2.5, +2.5, +5].map(v => (
                         <button 
                            key={v} 
@@ -116,7 +170,7 @@ export function ExecutionPanel({
             <div className="space-y-4">
                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.4em] ml-2">Volume (REPS)</label>
                <div className="relative group">
-                  <div className="absolute inset-0 bg-forest-green/5 blur-2xl rounded-full opacity-0 group-focus-within:opacity-100 transition-opacity" />
+                  <div className="absolute inset-0 bg-forest-green/5 blur-2xl rounded-full opacity-0 group-focus-within:opacity-100 transition-opacity pointer-events-none" />
                   <input 
                     type="number"
                     value={currentSet?.reps || ''}
@@ -124,7 +178,7 @@ export function ExecutionPanel({
                     className="w-full h-20 md:h-32 bg-white/[0.02] border-b-4 border-white/10 focus:border-forest-green outline-none text-center text-5xl md:text-7xl font-heading font-black tabular-nums transition-all relative z-10"
                     placeholder="0"
                   />
-                  <div className="flex justify-center gap-2 mt-4">
+                  <div className="flex justify-center gap-2 mt-4 relative z-20">
                      {[-1, +1, +2].map(v => (
                         <button 
                            key={v} 
@@ -151,7 +205,14 @@ export function ExecutionPanel({
                {[6, 7, 8, 9, 10].map(r => (
                   <button 
                      key={r} 
-                     onClick={() => onUpdateSet({ rpe: r, rir: 10 - r })}
+                     type="button"
+                     onClick={() => {
+                        if (currentSet?.rpe === r) {
+                           onUpdateSet({ rpe: null, rir: null })
+                        } else {
+                           onUpdateSet({ rpe: r, rir: 10 - r })
+                        }
+                     }}
                      className={cn(
                         "flex-1 h-14 md:h-16 rounded-2xl border font-heading font-black text-lg transition-all active:scale-95",
                         currentSet?.rpe === r 
@@ -167,6 +228,7 @@ export function ExecutionPanel({
 
          {/* PRIMARY ACTION BUTTON */}
          <button 
+            type="button"
             onClick={onCompleteSet}
             className="w-full h-20 md:h-28 bg-forest-green hover:bg-emerald-green text-white rounded-[2rem] flex flex-col items-center justify-center gap-1 transition-all premium-shadow group overflow-hidden relative"
          >

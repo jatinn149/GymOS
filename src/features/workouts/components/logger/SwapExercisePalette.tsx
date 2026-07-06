@@ -20,18 +20,33 @@ export function SwapExercisePalette({
   const [filter, setFilter] = useState<string | null>(null)
 
   const recommended = useMemo(() => {
+    if (!allExercises || !currentExercise) return []
     return allExercises
-      .filter(ex => ex.primary_muscle === currentExercise?.primary_muscle && ex.id !== currentExercise?.exercise_id)
+      .filter(ex => 
+        ex.primary_muscle?.toLowerCase() === currentExercise?.primary_muscle?.toLowerCase() && 
+        ex.id !== currentExercise?.exercise_id
+      )
       .slice(0, 3)
   }, [allExercises, currentExercise])
 
   const filtered = useMemo(() => {
+    if (!allExercises) return []
     let list = allExercises.filter(ex => ex.id !== currentExercise?.exercise_id)
     if (search) {
-       list = list.filter(ex => ex.name.toLowerCase().includes(search.toLowerCase()) || ex.primary_muscle.toLowerCase().includes(search.toLowerCase()))
+       list = list.filter(ex => 
+         ex.name.toLowerCase().includes(search.toLowerCase()) || 
+         ex.primary_muscle?.toLowerCase().includes(search.toLowerCase())
+       )
     }
     if (filter) {
-       list = list.filter(ex => ex.category?.toLowerCase() === filter.toLowerCase())
+       const fLower = filter.toLowerCase()
+       if (fLower === 'bodyweight') {
+          list = list.filter(ex => ['pull up', 'dips', 'push up', 'lunge', 'chin up', 'hyperextension'].some(kw => ex.name.toLowerCase().includes(kw)))
+       } else if (fLower === 'machine') {
+          list = list.filter(ex => ['machine', 'press', 'hack', 'extension', 'curl', 'pulldown', 'fly'].some(kw => ex.name.toLowerCase().includes(kw)) && !ex.name.toLowerCase().includes('barbell') && !ex.name.toLowerCase().includes('dumbbell') && !ex.name.toLowerCase().includes('cable'))
+       } else {
+          list = list.filter(ex => ex.name.toLowerCase().includes(fLower))
+       }
     }
     return list.slice(0, 10)
   }, [allExercises, search, filter, currentExercise])

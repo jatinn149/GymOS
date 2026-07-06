@@ -55,7 +55,12 @@ export const getAuthenticatedUser = async () => {
   }
 
   // Fallback to fetch from Supabase if headers are missing or fail
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  return user
+  try {
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    return user
+  } catch (err) {
+    console.warn('[getAuthenticatedUser] Supabase session fetch failed:', err)
+    return null
+  }
 }
