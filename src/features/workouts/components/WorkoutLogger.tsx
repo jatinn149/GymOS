@@ -7,12 +7,16 @@ import {
   Check, 
   AlertCircle, 
   BarChart3,
-  StickyNote
+  StickyNote,
+  MoreVertical,
+  Eye,
+  Zap
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useActiveWorkout } from '@/stores/use-active-workout'
 import { WorkoutService } from '@/services/workout-service'
+import { ProgressionEngine } from '@/services/progression-engine'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
@@ -68,9 +72,20 @@ export function WorkoutLogger() {
   // MODAL STATES
   const [isAbortDialogOpen, setIsAbortDialogOpen] = useState(false)
   const [isFinishDialogOpen, setIsFinishDialogOpen] = useState(false)
+  const [isFinishEarlyDialogOpen, setIsFinishEarlyDialogOpen] = useState(false)
+  const [isSkipExerciseConfirmOpen, setIsSkipExerciseConfirmOpen] = useState(false)
+  const [isSkipSetConfirmOpen, setIsSkipSetConfirmOpen] = useState(false)
+  const [isSkipReasonOpen, setIsSkipReasonOpen] = useState(false)
   const [isSwapOpen, setIsSwapOpen] = useState(false)
   const [isCalcOpen, setIsCalcOpen] = useState(false)
   const [isNotesOpen, setIsNotesOpen] = useState(false)
+  const [isDetailsDialogOpen, setIsDetailsDialogOpen] = useState(false)
+
+  // SKIP / MENU STATES
+  const [exerciseToSkip, setExerciseToSkip] = useState<{ gIdx: number, exIdx: number } | null>(null)
+  const [skipTarget, setSkipTarget] = useState<{ type: 'exercise' | 'set', gIdx: number, exIdx: number, sIdx?: number } | null>(null)
+  const [activeMenuIndex, setActiveMenuIndex] = useState<number | null>(null)
+  const [selectedExerciseForDetails, setSelectedExerciseForDetails] = useState<any | null>(null)
 
   // DATA
   const currentGroup = groups[activeGroupIndex]
@@ -108,13 +123,48 @@ export function WorkoutLogger() {
     queryFn: async () => {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) return null
-      const [prev, stats, lastNote] = await Promise.all([
+      
+      const [prev, stats, lastNote, sessionHistory, consistencyScore, recoveryData] = await Promise.all([
         WorkoutService.getPreviousPerformance(supabase, user.id, currentExercise.exercise_id),
         WorkoutService.getExerciseStats(supabase, user.id, currentExercise.exercise_id),
-        WorkoutService.getExerciseLastNote(supabase, user.id, currentExercise.exercise_id)
+        WorkoutService.getExerciseLastNote(supabase, user.id, currentExercise.exercise_id),
+        WorkoutService.getExerciseSessionHistory(supabase, user.id, currentExercise.exercise_id, 5),
+        WorkoutService.getConsistencyScore(supabase, user.id, 30),
+        supabase
+          .from('recovery_metrics')
+          .select('readiness_score')
+          .eq('user_id', user.id)
+          .order('date', { ascending: false })
+          .limit(1)
+          .maybeSingle()
       ])
-      return { prev, stats, lastNote }
+
+      const readinessScore = recoveryData?.data?.readiness_score ?? 80
+
+      // Calculate Plateau Risk and PR Potential dynamically using our modular progression engine
+      const plateauRisk = ProgressionEngine.calculatePlateauRisk(sessionHistory, consistencyScore)
+      const prPotential = ProgressionEngine.calculatePRPotential(sessionHistory, readinessScore, consistencyScore)
+
+      return { 
+        prev, 
+        stats, 
+        lastNote, 
+        plateauRisk, 
+        prPotential 
+      }
     }
+  })
+
+  // Fetch AI recommendation context for active exercise (shared cache with AIRecommendationView)
+  const { data: aiRecommendation } = useQuery<any>({
+    queryKey: ['ai-recommendation', currentExercise?.exercise_id],
+    enabled: !!currentExercise,
+    queryFn: async () => {
+      const res = await fetch(`/api/ai/recommendation/${currentExercise.exercise_id}?name=${encodeURIComponent(currentExercise.name)}`)
+      if (!res.ok) throw new Error('Failed to fetch AI insight')
+      return res.json()
+    },
+    staleTime: 1000 * 60 * 30, // 30 mins
   })
 
   // TIMERS
@@ -256,6 +306,8 @@ export function WorkoutLogger() {
         reps: w.reps,
         is_pr: false,
         is_completed: false,
+        is_skipped: false,
+        skip_reason: null,
         rpe: null,
         rir: null,
         set_type: 'warmup' as const
@@ -286,12 +338,87 @@ export function WorkoutLogger() {
       queryClient.invalidateQueries({ queryKey: ['workouts'] })
       queryClient.invalidateQueries({ queryKey: ['nextWorkout'] })
       queryClient.invalidateQueries({ queryKey: ['athlete-stats'] })
+      queryClient.invalidateQueries({ queryKey: ['exercise-context'] })
+      queryClient.invalidateQueries({ queryKey: ['ai-recommendation'] })
       resetWorkout()
       router.refresh()
       router.push('/dashboard')
     },
     onError: (err: unknown) => alert('Sync Failed: ' + ((err as Error).message || 'Unknown'))
   })
+
+  const handleToggleSkipSet = () => {
+    if (currentExercise?.is_skipped) {
+      useActiveWorkout.getState().skipExercise(activeGroupIndex, activeExInGroup, false)
+    } else if (currentSet?.is_skipped) {
+      useActiveWorkout.getState().skipSet(activeGroupIndex, activeExInGroup, activeSetIndex, false)
+    } else {
+      setIsSkipSetConfirmOpen(true)
+    }
+  }
+
+  const handleConfirmSkipSet = () => {
+    useActiveWorkout.getState().skipSet(activeGroupIndex, activeExInGroup, activeSetIndex, true)
+    setSkipTarget({ type: 'set', gIdx: activeGroupIndex, exIdx: activeExInGroup, sIdx: activeSetIndex })
+    setIsSkipSetConfirmOpen(false)
+    setIsSkipReasonOpen(true)
+  }
+
+  const handleConfirmSkipExercise = () => {
+    if (!exerciseToSkip) return
+    const { gIdx, exIdx } = exerciseToSkip
+    useActiveWorkout.getState().skipExercise(gIdx, exIdx, true)
+    setSkipTarget({ type: 'exercise', gIdx, exIdx })
+    setIsSkipExerciseConfirmOpen(false)
+    setExerciseToSkip(null)
+    setIsSkipReasonOpen(true)
+  }
+
+  const handleSelectSkipReason = (reason: string) => {
+    if (!skipTarget) return
+    const { type, gIdx, exIdx, sIdx } = skipTarget
+    if (type === 'exercise') {
+      useActiveWorkout.getState().skipExercise(gIdx, exIdx, true, reason)
+    } else if (type === 'set') {
+      useActiveWorkout.getState().skipSet(gIdx, exIdx, sIdx!, true, reason)
+    }
+    setIsSkipReasonOpen(false)
+    setSkipTarget(null)
+  }
+
+  const handleConfirmFinishEarly = () => {
+    if (!workoutLog) return
+    const updatedGroups = groups.map((group, idx) => {
+      const isPastOrActive = idx >= activeGroupIndex
+      if (isPastOrActive) {
+        const updatedExercises = group.exercises.map((ex, exIdx) => {
+          const isCurrentActiveEx = idx === activeGroupIndex && exIdx === activeExInGroup
+          
+          const sets = ex.sets.map(s => {
+            if (!s.is_completed && !s.is_skipped) {
+              return { ...s, is_skipped: true, skip_reason: 'Finish Early', is_completed: false }
+            }
+            return s
+          })
+          
+          const hasAnyCompleted = sets.some(s => s.is_completed)
+          const allSkipped = sets.every(s => s.is_skipped)
+          
+          return {
+            ...ex,
+            sets,
+            is_skipped: ex.is_skipped || (!hasAnyCompleted || allSkipped),
+            skip_reason: ex.is_skipped || (!hasAnyCompleted || allSkipped) ? (ex.skip_reason || 'Finish Early') : null
+          }
+        })
+        return { ...group, exercises: updatedExercises }
+      }
+      return group
+    })
+
+    saveMutation.mutate({ log: workoutLog, groups: updatedGroups })
+    setIsFinishEarlyDialogOpen(false)
+  }
 
   if (!workoutLog || !currentExercise) return null
 
@@ -324,9 +451,13 @@ export function WorkoutLogger() {
               currentExercise={currentExercise}
               activeSetIndex={activeSetIndex}
               prevPerformance={exerciseContext?.prev?.[activeSetIndex]}
-              aiTarget={{ weight: (exerciseContext?.prev?.[activeSetIndex]?.weight || 0) + 2.5, reps: currentSet?.reps }}
-              plateauRisk={15}
-              isPRCandidate={activeSetIndex === currentExercise.sets.length - 1}
+              aiTarget={
+                aiRecommendation?.recommendation
+                  ? (aiRecommendation.recommendation[activeSetIndex] || aiRecommendation.recommendation[0] || { weight: 0, reps: 10 })
+                  : null
+              }
+              plateauRisk={exerciseContext?.plateauRisk ?? 10}
+              prPotential={exerciseContext?.prPotential ?? 90}
               onUpdateSet={(upd) => updateSet(activeGroupIndex, activeExInGroup, activeSetIndex, upd)}
               onAdjustMetric={(metric, delta, isAbsolute) => adjustSetMetric(activeGroupIndex, activeExInGroup, activeSetIndex, metric, delta, isAbsolute)}
               onCompleteSet={handleCompleteSet}
@@ -340,6 +471,7 @@ export function WorkoutLogger() {
                     setActiveSet(Math.max(0, totalSets - 2))
                  }
               }}
+              onToggleSkipSet={handleToggleSkipSet}
             />
 
             {/* REAL-TIME AI RECOMMENDED INTEL */}
@@ -372,6 +504,17 @@ export function WorkoutLogger() {
                   </div>
                </div>
             )}
+
+            {/* FINISH WORKOUT EARLY */}
+            <div className="pt-8 border-t border-white/5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setIsFinishEarlyDialogOpen(true)}
+                className="px-6 py-3 rounded-xl bg-amber-500/5 hover:bg-amber-500/10 border border-amber-500/10 text-amber-500/70 hover:text-amber-500 font-bold uppercase tracking-widest text-[10px] transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <AlertCircle className="w-3.5 h-3.5" /> Finish Workout Early
+              </button>
+            </div>
          </div>
 
          {/* RIGHT SIDE: QUEUE & INTEL */}
@@ -396,20 +539,97 @@ export function WorkoutLogger() {
                   {groups.map((group, idx) => {
                      const isCompleted = group.exercises.every(ex => ex.sets.every(s => s.is_completed))
                      const isActive = idx === activeGroupIndex
+                     const isSkipped = (group.exercises[0] as any).is_skipped
                      return (
-                        <div key={group.groupId} onClick={() => setActiveGroup(idx)} className={cn(
-                          "p-4 border rounded-2xl transition-all cursor-pointer group flex items-center gap-4",
-                          isActive ? "bg-forest-green/10 border-forest-green/30" : "bg-white/[0.01] border-white/5 opacity-40 hover:opacity-100"
-                        )}>
-                           <div className={cn(
-                              "w-6 h-6 rounded flex items-center justify-center text-[10px] font-black border",
-                              isCompleted ? "bg-forest-green border-forest-green text-white" : isActive ? "bg-forest-green/20 border-forest-green text-forest-green" : "bg-black border-white/10 text-white/20"
-                           )}>
-                              {isCompleted ? <Check className="w-3 h-3" /> : idx + 1}
+                        <div 
+                           key={group.groupId} 
+                           onClick={() => {
+                              if (!isSkipped) {
+                                 setActiveGroup(idx)
+                              }
+                           }} 
+                           className={cn(
+                              "p-4 border rounded-2xl transition-all cursor-pointer group flex items-center justify-between gap-4 relative",
+                              isActive 
+                                ? "bg-forest-green/10 border-forest-green/30" 
+                                : "bg-white/[0.01] border-white/5 opacity-40 hover:opacity-100",
+                              isSkipped && "border-amber-500/20 bg-amber-500/5 opacity-60 hover:opacity-80"
+                           )}
+                        >
+                           <div className="flex items-center gap-4 min-w-0 flex-1">
+                              <div className={cn(
+                                 "w-6 h-6 rounded flex items-center justify-center text-[10px] font-black border shrink-0",
+                                 isCompleted 
+                                   ? "bg-forest-green border-forest-green text-white" 
+                                   : isSkipped
+                                     ? "bg-amber-500/20 border-amber-500 text-amber-500"
+                                     : isActive 
+                                       ? "bg-forest-green/20 border-forest-green text-forest-green" 
+                                       : "bg-black border-white/10 text-white/20"
+                              )}>
+                                 {isCompleted ? <Check className="w-3 h-3" /> : isSkipped ? 'S' : idx + 1}
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                 <div className="text-xs font-bold uppercase truncate flex items-center gap-2">
+                                    <span className={cn(isSkipped && "line-through text-white/40")}>
+                                       {group.exercises[0].name}
+                                    </span>
+                                    {isSkipped && (
+                                       <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-500 text-[6px] font-black uppercase tracking-widest rounded border border-amber-500/30 shrink-0">
+                                          Skipped
+                                       </span>
+                                    )}
+                                 </div>
+                                 <div className="text-[8px] font-black text-white/20 uppercase mt-1">{group.exercises[0].sets.length} Sets</div>
+                              </div>
                            </div>
-                           <div className="flex-1 min-w-0">
-                              <div className="text-xs font-bold uppercase truncate">{group.exercises[0].name}</div>
-                              <div className="text-[8px] font-black text-white/20 uppercase mt-1">{group.exercises[0].sets.length} Sets</div>
+
+                           {/* Overflow Action Menu */}
+                           <div className="relative z-30">
+                              <button 
+                                 type="button"
+                                 onClick={(e) => {
+                                    e.stopPropagation()
+                                    setActiveMenuIndex(activeMenuIndex === idx ? null : idx)
+                                 }}
+                                 className="p-1 hover:bg-white/10 rounded-lg transition-colors text-white/40 hover:text-white"
+                              >
+                                 <MoreVertical className="w-4 h-4" />
+                              </button>
+                              {activeMenuIndex === idx && (
+                                 <div className="absolute right-0 top-8 z-40 w-48 rounded-xl bg-matte-black border border-white/10 p-1 shadow-2xl animate-in fade-in slide-in-from-top-2 duration-150">
+                                    <button
+                                       type="button"
+                                       onClick={(e) => {
+                                          e.stopPropagation()
+                                          setActiveMenuIndex(null)
+                                          if (isSkipped) {
+                                             useActiveWorkout.getState().skipExercise(idx, 0, false)
+                                          } else {
+                                             setExerciseToSkip({ gIdx: idx, exIdx: 0 })
+                                             setIsSkipExerciseConfirmOpen(true)
+                                          }
+                                       }}
+                                       className="w-full text-left px-3 py-2 text-[9px] font-black uppercase tracking-wider hover:bg-white/5 rounded-lg flex items-center gap-2 text-white"
+                                    >
+                                       <Zap className="w-3.5 h-3.5 text-amber-500" />
+                                       {isSkipped ? 'Undo Skip' : 'Skip Exercise'}
+                                    </button>
+                                    <button
+                                       type="button"
+                                       onClick={(e) => {
+                                          e.stopPropagation()
+                                          setActiveMenuIndex(null)
+                                          setSelectedExerciseForDetails(group.exercises[0])
+                                          setIsDetailsDialogOpen(true)
+                                       }}
+                                       className="w-full text-left px-3 py-2 text-[9px] font-black uppercase tracking-wider hover:bg-white/5 rounded-lg flex items-center gap-2 text-white/60"
+                                    >
+                                       <Eye className="w-3.5 h-3.5" />
+                                       View Details
+                                    </button>
+                                 </div>
+                              )}
                            </div>
                         </div>
                      )
@@ -474,6 +694,51 @@ export function WorkoutLogger() {
            <Button onClick={() => setIsNotesOpen(false)} className="bg-forest-green h-12 uppercase font-black tracking-widest">Save Note</Button>
         </DialogContent>
       </Dialog>
+
+      {/* Global Overlay click catcher for overflow dropdown menus */}
+      {activeMenuIndex !== null && (
+        <div 
+          className="fixed inset-0 z-20 cursor-default" 
+          onClick={(e) => {
+            e.stopPropagation()
+            setActiveMenuIndex(null)
+          }} 
+        />
+      )}
+
+      {/* NEW DISCOVERY DIALOGS */}
+      <SkipExerciseConfirmDialog 
+        isOpen={isSkipExerciseConfirmOpen} 
+        onClose={() => setIsSkipExerciseConfirmOpen(false)} 
+        onConfirm={handleConfirmSkipExercise} 
+      />
+
+      <SkipSetConfirmDialog 
+        isOpen={isSkipSetConfirmOpen} 
+        onClose={() => setIsSkipSetConfirmOpen(false)} 
+        onConfirm={handleConfirmSkipSet} 
+      />
+
+      <SkipReasonDialog 
+        isOpen={isSkipReasonOpen} 
+        onClose={() => setIsSkipReasonOpen(false)} 
+        onSelectReason={handleSelectSkipReason} 
+      />
+
+      <FinishEarlyDialog 
+        isOpen={isFinishEarlyDialogOpen} 
+        onClose={() => setIsFinishEarlyDialogOpen(false)} 
+        onConfirm={handleConfirmFinishEarly}
+        completedCount={groups.filter(g => g.exercises.every(ex => ex.sets.some(s => s.is_completed))).length}
+        totalCount={groups.length}
+        isPending={saveMutation.isPending}
+      />
+
+      <ExerciseDetailsDialog 
+        isOpen={isDetailsDialogOpen} 
+        onClose={() => setIsDetailsDialogOpen(false)} 
+        exercise={selectedExerciseForDetails} 
+      />
     </div>
   )
 }
@@ -513,6 +778,189 @@ function AbortDialog({ isOpen, onClose, onConfirm }: AbortDialogProps) {
         <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-6" />
         <DialogTitle className="text-3xl font-heading font-black text-white uppercase mb-4">End Workout?</DialogTitle>
         <Button onClick={onConfirm} className="w-full h-14 bg-red-500 text-white font-black uppercase tracking-[0.4em] text-[10px] rounded-none">End Workout</Button>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/* NEW COMPONENT DEFINITIONS FOR SKIP DIALOGS */
+
+interface SkipExerciseConfirmDialogProps {
+  isOpen: boolean
+  onClose: () => void
+  onConfirm: () => void
+}
+
+function SkipExerciseConfirmDialog({ isOpen, onClose, onConfirm }: SkipExerciseConfirmDialogProps) {
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="max-w-md glass-dark border-white/10 p-12 text-center hud-border">
+        <AlertCircle className="w-12 h-12 text-amber-500 mx-auto mb-6" />
+        <DialogTitle className="text-3xl font-heading font-black text-white uppercase mb-4">Skip Exercise?</DialogTitle>
+        <DialogDescription className="text-white/40 uppercase text-[10px] mb-8 leading-relaxed">
+          Skipping this exercise will only affect today's workout. It will return in your next scheduled workout. No workout history will be modified.
+        </DialogDescription>
+        <div className="flex gap-4">
+          <Button onClick={onClose} className="flex-1 h-14 bg-white/5 border border-white/10 text-white font-black uppercase tracking-widest text-[9px] hover:bg-white/10 rounded-none">
+            Cancel
+          </Button>
+          <Button onClick={onConfirm} className="flex-1 h-14 bg-amber-500 hover:bg-amber-600 text-black font-black uppercase tracking-widest text-[9px] rounded-none">
+            Skip Exercise
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface SkipSetConfirmDialogProps {
+  isOpen: boolean
+  onClose: () => void
+  onConfirm: () => void
+}
+
+function SkipSetConfirmDialog({ isOpen, onClose, onConfirm }: SkipSetConfirmDialogProps) {
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="max-w-md glass-dark border-white/10 p-12 text-center hud-border">
+        <AlertCircle className="w-12 h-12 text-amber-500 mx-auto mb-6" />
+        <DialogTitle className="text-3xl font-heading font-black text-white uppercase mb-4">Skip this set?</DialogTitle>
+        <DialogDescription className="text-white/40 uppercase text-[10px] mb-8 leading-relaxed">
+          Skipping this set will mark it as skipped in today's logs without contributing to volume.
+        </DialogDescription>
+        <div className="flex gap-4">
+          <Button onClick={onClose} className="flex-1 h-14 bg-white/5 border border-white/10 text-white font-black uppercase tracking-widest text-[9px] hover:bg-white/10 rounded-none">
+            Cancel
+          </Button>
+          <Button onClick={onConfirm} className="flex-1 h-14 bg-amber-500 hover:bg-amber-600 text-black font-black uppercase tracking-widest text-[9px] rounded-none">
+            Skip Set
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface SkipReasonDialogProps {
+  isOpen: boolean
+  onClose: () => void
+  onSelectReason: (reason: string) => void
+}
+
+function SkipReasonDialog({ isOpen, onClose, onSelectReason }: SkipReasonDialogProps) {
+  const reasons = [
+    'Fatigue',
+    'Equipment Busy',
+    'Pain / Discomfort',
+    'Time Constraint',
+    'Gym Too Crowded',
+    'Other'
+  ]
+
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="max-w-md glass-dark border-white/10 p-8 text-center hud-border">
+        <DialogTitle className="text-xl font-heading font-black text-white uppercase mb-2">Help us improve your training insights</DialogTitle>
+        <DialogDescription className="text-white/40 uppercase text-[9px] mb-6 tracking-wider">
+          Why did you skip? This data helps refine AI coaching insights.
+        </DialogDescription>
+        <div className="grid grid-cols-1 gap-2">
+          {reasons.map(reason => (
+            <button
+              key={reason}
+              type="button"
+              onClick={() => onSelectReason(reason)}
+              className="w-full py-3.5 bg-white/5 border border-white/10 hover:bg-white/10 text-white font-bold uppercase tracking-widest text-[9px] rounded-xl transition-all"
+            >
+              {reason}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => onSelectReason('Skipped reason prompt')}
+            className="w-full py-3.5 text-white/30 hover:text-white/50 font-bold uppercase tracking-widest text-[9px] transition-colors mt-2"
+          >
+            Skip
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface FinishEarlyDialogProps {
+  isOpen: boolean
+  onClose: () => void
+  onConfirm: () => void
+  completedCount: number
+  totalCount: number
+  isPending: boolean
+}
+
+function FinishEarlyDialog({ isOpen, onClose, onConfirm, completedCount, totalCount, isPending }: FinishEarlyDialogProps) {
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="max-w-md glass-dark border-white/10 p-12 text-center hud-border">
+        <AlertCircle className="w-12 h-12 text-amber-500 mx-auto mb-6 animate-pulse" />
+        <DialogTitle className="text-3xl font-heading font-black text-white uppercase mb-4">Finish Workout Early?</DialogTitle>
+        <div className="text-white/60 uppercase text-[10px] tracking-wider mb-8 leading-relaxed">
+          You are about to finish today's workout.
+          <div className="text-sm font-black text-white my-3">
+            Completed: {completedCount} / {totalCount} Exercises
+          </div>
+          Remaining exercises will be marked as skipped for this session only. Your routine will continue normally.
+        </div>
+        <div className="flex flex-col gap-3">
+          <Button onClick={onConfirm} disabled={isPending} className="w-full h-16 bg-amber-500 hover:bg-amber-600 text-black font-black uppercase tracking-[0.4em] text-[10px] rounded-none">
+            {isPending ? "Saving..." : "Finish Workout"}
+          </Button>
+          <button type="button" onClick={onClose} className="w-full h-12 text-white/40 hover:text-white uppercase tracking-widest text-[9px] font-black transition-colors">
+            Continue Workout
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface ExerciseDetailsDialogProps {
+  isOpen: boolean
+  onClose: () => void
+  exercise: any
+}
+
+function ExerciseDetailsDialog({ isOpen, onClose, exercise }: ExerciseDetailsDialogProps) {
+  if (!exercise) return null
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="max-w-md glass-dark border-white/10 p-8 text-center hud-border">
+        <DialogTitle className="text-2xl font-heading font-black text-white uppercase mb-2">{exercise.name}</DialogTitle>
+        <DialogDescription className="text-white/40 uppercase text-[9px] mb-6 tracking-wider">
+          Exercise Details
+        </DialogDescription>
+        <div className="space-y-4 text-left">
+          <div className="p-4 bg-white/5 border border-white/5 rounded-xl space-y-2">
+            <div>
+              <span className="text-[8px] font-black text-white/30 uppercase tracking-widest block">Primary Muscle Group</span>
+              <span className="text-sm font-bold text-white uppercase">{exercise.primary_muscle || 'General'}</span>
+            </div>
+            {exercise.category && (
+              <div>
+                <span className="text-[8px] font-black text-white/30 uppercase tracking-widest block">Category</span>
+                <span className="text-sm font-bold text-white uppercase">{exercise.category}</span>
+              </div>
+            )}
+            {exercise.exercise_type && (
+              <div>
+                <span className="text-[8px] font-black text-white/30 uppercase tracking-widest block">Equipment Type</span>
+                <span className="text-sm font-bold text-white uppercase">{exercise.exercise_type}</span>
+              </div>
+            )}
+          </div>
+        </div>
+        <Button onClick={onClose} className="w-full bg-forest-green h-12 uppercase font-black tracking-widest text-[9px] mt-6 rounded-none">
+          Close Details
+        </Button>
       </DialogContent>
     </Dialog>
   )

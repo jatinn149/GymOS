@@ -25,6 +25,9 @@ export class WorkoutService {
           rir: validatedSet.rir,
           set_type: validatedSet.set_type || 'working',
           is_pr: validatedSet.is_pr || false,
+          is_completed: validatedSet.is_completed || false,
+          is_skipped: validatedSet.is_skipped || false,
+          skip_reason: validatedSet.skip_reason || null,
           notes: validatedSet.notes || null,
           group_id: (validatedSet as any).group_id || null,
           group_type: (validatedSet as any).group_type || 'straight_set',
@@ -35,85 +38,28 @@ export class WorkoutService {
 
     console.log(`[WorkoutService] Client-side saving session log: ${validatedLog.id} with ${allSets.length} sets...`)
 
-    // Idempotency check: check if log already exists
-    const { data: existingLog, error: checkError } = await supabase
-      .from('workout_logs')
-      .select('id')
-      .eq('id', validatedLog.id)
-      .maybeSingle()
-
-    if (checkError) {
-      console.error('[WorkoutService] Error checking log existence:', checkError)
-      throw checkError
-    }
-
     const logId = validatedLog.id!
 
-    if (!existingLog) {
-      // 1. Insert Workout Log
-      const { error: logInsertError } = await supabase
-        .from('workout_logs')
-        .insert({
-          id: logId,
-          user_id: validatedLog.user_id,
-          workout_id: validatedLog.workout_id || null,
-          duration_seconds: validatedLog.duration_seconds || 0,
-          actual_rest_seconds: validatedLog.actual_rest_seconds || 0,
-          recommended_rest_seconds: validatedLog.recommended_rest_seconds || 0,
-          started_at: new Date(Date.now() - (validatedLog.duration_seconds || 0) * 1000).toISOString(),
-          ended_at: new Date().toISOString()
-        })
+    // Execute atomic, transactional save function in PostgreSQL database
+    const { error: saveError } = await supabase.rpc('save_workout_session_atomic', {
+      p_log_id: logId,
+      p_user_id: validatedLog.user_id,
+      p_workout_id: validatedLog.workout_id || null,
+      p_duration_seconds: validatedLog.duration_seconds || 0,
+      p_actual_rest_seconds: validatedLog.actual_rest_seconds || 0,
+      p_recommended_rest_seconds: validatedLog.recommended_rest_seconds || 0,
+      p_notes: validatedLog.notes || null,
+      p_sets: allSets
+    })
 
-      if (logInsertError) {
-        console.error('[WorkoutService] Error inserting workout log:', logInsertError)
-        throw logInsertError
-      }
-
-      // 2. Insert Set Logs in bulk
-      const dbSets = allSets.map(set => ({
-        workout_log_id: logId,
-        exercise_id: set.exercise_id,
-        set_number: set.set_number,
-        weight: set.weight,
-        reps: set.reps,
-        rpe: set.rpe,
-        rir: set.rir,
-        set_type: set.set_type,
-        is_pr: set.is_pr,
-        is_completed: true,
-        notes: set.notes,
-        group_id: set.group_id,
-        group_type: set.group_type,
-        group_order: set.group_order
-      }))
-
-      if (dbSets.length > 0) {
-        const { error: setsInsertError } = await supabase
-          .from('set_logs')
-          .insert(dbSets)
-
-        if (setsInsertError) {
-          console.error('[WorkoutService] Error inserting set logs:', setsInsertError)
-          throw setsInsertError
-        }
-      }
+    if (saveError) {
+      console.error('[WorkoutService] Error in save_workout_session_atomic RPC:', saveError)
+      throw saveError
     }
 
-    // Compute total volume in JS for completed sets
-    const totalVolume = allSets.reduce((acc, set) => acc + (Number(set.weight) * Number(set.reps) || 0), 0)
-
-    // Update the workout log with the computed total volume and notes
-    const { error: updateError } = await supabase
-      .from('workout_logs')
-      .update({ 
-        total_volume: totalVolume,
-        notes: validatedLog.notes || null
-      })
-      .eq('id', logId)
-
-    if (updateError) {
-      console.error('[WorkoutService] Error updating total volume and notes for log:', updateError)
-    }
+    const totalVolume = allSets
+      .filter(set => set.is_completed && !set.is_skipped)
+      .reduce((acc, set) => acc + (Number(set.weight) * Number(set.reps) || 0), 0)
 
     return {
       ...validatedLog,
@@ -132,6 +78,8 @@ export class WorkoutService {
       `)
       .eq('workout_logs.user_id', userId)
       .eq('exercise_id', exerciseId)
+      .eq('is_completed', true)
+      .eq('is_skipped', false)
       .order('created_at', { ascending: false })
       .limit(limit * 5) // Approximate sets
 
@@ -374,71 +322,76 @@ export class WorkoutService {
 
   static async getNextWorkout(supabase: SupabaseClient, userId: string, preferredSplit: string | null) {
     const adminClient = await createAdminClient()
-    // 1. Get last completed workout
-    const { data: lastLog, error } = await adminClient
-      .from('workout_logs')
-      .select('workout_id, workouts(name, split_day)')
+    
+    // 1. Get all workouts of the user ordered by created_at ascending (which matches visual order)
+    const { data: allWorkouts } = await adminClient
+      .from('workouts')
+      .select(`
+        id,
+        name, 
+        split_day,
+        workout_exercises (
+          id,
+          exercise_id,
+          default_sets,
+          default_reps,
+          order,
+          group_id,
+          group_type,
+          group_order,
+          exercises (name, primary_muscle, category, difficulty_level)
+        )
+      `)
       .eq('user_id', userId)
-      .order('started_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+      .order('created_at', { ascending: true })
 
     let workout: any = null
 
-    if (error || !lastLog || !lastLog.workouts) {
-      // Get first workout in split
-      const { data: firstWorkout } = await adminClient
-        .from('workouts')
-        .select(`
-          id,
-          name, 
-          split_day,
-          workout_exercises (
-            id,
-            exercise_id,
-            default_sets,
-            default_reps,
-            order,
-            group_id,
-            group_type,
-            group_order,
-            exercises (name, primary_muscle, category, difficulty_level)
-          )
-        `)
+    if (allWorkouts && allWorkouts.length > 0) {
+      // 2. Fetch history (recent logs, up to 15) to find the most recent log matching an active workout
+      const { data: recentLogs } = await adminClient
+        .from('workout_logs')
+        .select('workout_id, workouts(name)')
         .eq('user_id', userId)
-        .order('created_at', { ascending: true })
-        .limit(1)
-        .maybeSingle()
-      
-      workout = firstWorkout
-    } else {
-      // Determine next in sequence
-      const { data: allWorkouts } = await adminClient
-        .from('workouts')
-        .select(`
-          id,
-          name, 
-          split_day,
-          workout_exercises (
-            id,
-            exercise_id,
-            default_sets,
-            default_reps,
-            order,
-            group_id,
-            group_type,
-            group_order,
-            exercises (name, primary_muscle, category, difficulty_level)
-          )
-        `)
-        .eq('user_id', userId)
-        .order('created_at', { ascending: true })
+        .order('started_at', { ascending: false })
+        .limit(15)
 
-      if (allWorkouts && allWorkouts.length > 0) {
-        const lastLogName = (lastLog.workouts as any)?.name
-        const lastIdx = allWorkouts.findIndex(w => w.name === lastLogName)
-        const nextIdx = (lastIdx + 1) % allWorkouts.length
-        workout = allWorkouts[nextIdx]
+      let lastIdx = -1
+
+      if (recentLogs && recentLogs.length > 0) {
+        for (const log of recentLogs) {
+          let idx = allWorkouts.findIndex(w => w.id === log.workout_id)
+          if (idx === -1) {
+            const logName = (log.workouts as any)?.name
+            if (logName) {
+              idx = allWorkouts.findIndex(w => w.name.toLowerCase() === logName.toLowerCase())
+            }
+          }
+          if (idx !== -1) {
+            lastIdx = idx
+            break
+          }
+        }
+      }
+
+      const nextIdx = lastIdx !== -1 ? (lastIdx + 1) % allWorkouts.length : 0
+      workout = allWorkouts[nextIdx]
+
+      // If no matching history, check for starting_workout_id fallback in user profile
+      if (lastIdx === -1) {
+        const { data: userProfile } = await adminClient
+          .from('users')
+          .select('tracking_preferences')
+          .eq('id', userId)
+          .maybeSingle()
+
+        const startingWorkoutId = (userProfile?.tracking_preferences as any)?.starting_workout_id
+        if (startingWorkoutId) {
+          const startIdx = allWorkouts.findIndex(w => w.id === startingWorkoutId)
+          if (startIdx !== -1) {
+            workout = allWorkouts[startIdx]
+          }
+        }
       }
     }
 
@@ -548,14 +501,16 @@ export class WorkoutService {
       `)
       .eq('exercise_id', exerciseId)
       .eq('workout_logs.user_id', userId)
+      .eq('is_completed', true)
+      .eq('is_skipped', false)
       .order('weight', { ascending: false })
 
     if (error || !sets || sets.length === 0) return null
 
     const pr = sets.find(s => s.is_pr) || sets[0]
-    // Brzycki formula for e1RM: weight * (36 / (37 - reps))
+    // Epley formula for e1RM: weight * (1 + reps / 30.0)
     const e1RM = sets.reduce((max, s) => {
-      const currentE1RM = s.weight * (36 / (37 - s.reps))
+      const currentE1RM = s.weight * (1 + s.reps / 30.0)
       return Math.max(max, currentE1RM)
     }, 0)
 
@@ -568,20 +523,36 @@ export class WorkoutService {
 
   static async getPreviousPerformance(supabase: SupabaseClient, userId: string, exerciseId: string) {
     const adminClient = await createAdminClient()
-    const { data, error } = await adminClient
+    
+    // 1. Get the most recent workout log ID that contains this exercise
+    const { data: recentLogs, error: logError } = await adminClient
       .from('set_logs')
       .select(`
-        weight,
-        reps,
+        workout_log_id,
         workout_logs!inner(started_at, user_id)
       `)
       .eq('workout_logs.user_id', userId)
       .eq('exercise_id', exerciseId)
+      .eq('is_completed', true)
+      .eq('is_skipped', false)
       .order('created_at', { ascending: false })
-      .limit(10) // Get last 10 sets (usually 2-3 sessions)
+      .limit(1)
 
-    if (error || !data) return null
-    return data
+    if (logError || !recentLogs || recentLogs.length === 0) return null
+    const latestLogId = recentLogs[0].workout_log_id
+
+    // 2. Fetch all sets for this exercise from that specific session, sorted by set_number ascending
+    const { data: sets, error: setsError } = await adminClient
+      .from('set_logs')
+      .select('weight, reps, set_number, set_type')
+      .eq('workout_log_id', latestLogId)
+      .eq('exercise_id', exerciseId)
+      .eq('is_completed', true)
+      .eq('is_skipped', false)
+      .order('set_number', { ascending: true })
+
+    if (setsError || !sets) return null
+    return sets
   }
 
   static async saveAIRecommendation(supabase: SupabaseClient, userId: string, workoutLogId: string, recommendation: any) {
@@ -744,6 +715,59 @@ export class WorkoutService {
       .maybeSingle()
     if (error || !data) return null
     return (data as any).notes
+  }
+
+  static async getExerciseSessionHistory(supabase: SupabaseClient, userId: string, exerciseId: string, limit = 5) {
+    const adminClient = await createAdminClient()
+    
+    // Fetch last sets for this exercise, ordered by workout date descending
+    const { data, error } = await adminClient
+      .from('set_logs')
+      .select(`
+        weight,
+        reps,
+        set_number,
+        workout_log_id,
+        workout_logs!inner(id, started_at)
+      `)
+      .eq('workout_logs.user_id', userId)
+      .eq('exercise_id', exerciseId)
+      .eq('is_completed', true)
+      .eq('is_skipped', false)
+      .order('created_at', { ascending: false })
+      
+    if (error || !data) return []
+
+    // Group by workout_log_id
+    const sessionsMap = new Map<string, { started_at: string, sets: { weight: number, reps: number, set_number: number }[] }>()
+    for (const row of data) {
+      const log = Array.isArray(row.workout_logs) ? row.workout_logs[0] : row.workout_logs
+      if (!log) continue
+      const logId = log.id || (row as any).workout_log_id
+      if (!logId) continue
+      
+      if (!sessionsMap.has(logId)) {
+        sessionsMap.set(logId, {
+          started_at: log.started_at,
+          sets: []
+        })
+      }
+      sessionsMap.get(logId)!.sets.push({
+        weight: Number(row.weight),
+        reps: Number(row.reps),
+        set_number: Number(row.set_number)
+      })
+    }
+
+    // Sort sets in each session ascending by set_number
+    for (const session of sessionsMap.values()) {
+      session.sets.sort((a, b) => a.set_number - b.set_number)
+    }
+
+    // Convert map to sorted array by started_at descending
+    return Array.from(sessionsMap.values())
+      .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
+      .slice(0, limit)
   }
 
   static async assignDefaultTemplate(

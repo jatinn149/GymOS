@@ -87,6 +87,8 @@ create table public.set_logs (
   reps integer not null,
   is_pr boolean default false,
   is_completed boolean default false,
+  is_skipped boolean default false,
+  skip_reason text,
   rpe integer check (rpe between 1 and 10),
   rir integer check (rir between 0 and 10),
   set_type text default 'working' check (set_type in ('warmup', 'working', 'drop', 'failure')),
@@ -463,7 +465,6 @@ insert into public.exercises (name, primary_muscle, category, movement_pattern, 
 ('Lateral Raise', 'Shoulders', 'isolation', 'isolation', 1),
 ('Leg Press', 'Quads', 'compound', 'squat', 2);
 
--- Atomic workout save function with security and idempotency guarantees
 create or replace function public.save_workout_session_atomic(
   p_log_id uuid,
   p_user_id uuid,
@@ -471,10 +472,12 @@ create or replace function public.save_workout_session_atomic(
   p_duration_seconds integer,
   p_actual_rest_seconds integer,
   p_recommended_rest_seconds integer,
+  p_notes text,
   p_sets jsonb
 ) returns uuid as $$
 declare
   v_set jsonb;
+  v_total_volume numeric := 0;
 begin
   -- 1. Security Check: Prevent spoofing by verifying caller identity
   if p_user_id <> auth.uid() then
@@ -486,9 +489,17 @@ begin
     return p_log_id;
   end if;
 
-  -- 3. Core Insertion: Insert Workout Log
+  -- 3. Calculate total volume from completed, non-skipped sets in jsonb
+  for v_set in select * from jsonb_array_elements(p_sets)
+  loop
+    if coalesce((v_set->>'is_completed')::boolean, true) = true and coalesce((v_set->>'is_skipped')::boolean, false) = false then
+      v_total_volume := v_total_volume + (coalesce((v_set->>'weight')::numeric, 0) * coalesce((v_set->>'reps')::integer, 0));
+    end if;
+  end loop;
+
+  -- 4. Core Insertion: Insert Workout Log
   insert into public.workout_logs (
-    id, user_id, workout_id, duration_seconds, actual_rest_seconds, recommended_rest_seconds, started_at, ended_at
+    id, user_id, workout_id, duration_seconds, actual_rest_seconds, recommended_rest_seconds, total_volume, notes, started_at, ended_at
   ) values (
     p_log_id,
     p_user_id,
@@ -496,11 +507,13 @@ begin
     p_duration_seconds,
     p_actual_rest_seconds,
     p_recommended_rest_seconds,
+    v_total_volume,
+    p_notes,
     now() - (p_duration_seconds * interval '1 second'),
     now()
   );
 
-  -- 4. Core Insertion: Insert Set Logs
+  -- 5. Core Insertion: Insert Set Logs
   for v_set in select * from jsonb_array_elements(p_sets)
   loop
     insert into public.set_logs (
@@ -514,6 +527,8 @@ begin
       set_type,
       is_pr,
       is_completed,
+      is_skipped,
+      skip_reason,
       notes,
       group_id,
       group_type,
@@ -528,7 +543,9 @@ begin
       (v_set->>'rir')::integer,
       coalesce(v_set->>'set_type', 'working'),
       coalesce((v_set->>'is_pr')::boolean, false),
-      true,
+      coalesce((v_set->>'is_completed')::boolean, true),
+      coalesce((v_set->>'is_skipped')::boolean, false),
+      v_set->>'skip_reason',
       v_set->>'notes',
       v_set->>'group_id',
       coalesce(v_set->>'group_type', 'straight_set'),

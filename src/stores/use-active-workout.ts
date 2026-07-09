@@ -31,6 +31,8 @@ interface ActiveWorkoutState {
   setActiveSet: (index: number) => void
   adjustSetMetric: (groupIndex: number, exerciseIndex: number, setIndex: number, metric: 'weight' | 'reps', delta: number, isAbsolute?: boolean) => void
   swapExerciseInGroup: (groupIndex: number, exerciseIndex: number, newExercise: ExerciseDefinition) => void
+  skipExercise: (groupIndex: number, exerciseIndex: number, isSkipped: boolean, reason?: string | null) => void
+  skipSet: (groupIndex: number, exerciseIndex: number, setIndex: number, isSkipped: boolean, reason?: string | null) => void
   finishWorkout: () => void
   resetWorkout: () => void
 }
@@ -64,17 +66,25 @@ export const useActiveWorkout = create<ActiveWorkoutState>()(
 
             return {
               ...ex,
-              sets: (Array.isArray(ex.sets) && ex.sets.length > 0) ? ex.sets : Array.from({ length: targetSetCount }).map((_, i) => ({
-                exercise_id: ex.exercise_id,
-                set_number: i + 1,
-                weight: 0,
-                reps: targetReps,
-                is_pr: false,
-                is_completed: false,
-                rpe: null,
-                rir: null,
-                set_type: 'working' as const
-              }))
+              sets: (Array.isArray(ex.sets) && ex.sets.length > 0) 
+                ? ex.sets.map(s => ({
+                    ...s,
+                    is_skipped: s.is_skipped ?? false,
+                    skip_reason: s.skip_reason ?? null
+                  }))
+                : Array.from({ length: targetSetCount }).map((_, i) => ({
+                    exercise_id: ex.exercise_id,
+                    set_number: i + 1,
+                    weight: 0,
+                    reps: targetReps,
+                    is_pr: false,
+                    is_completed: false,
+                    is_skipped: false,
+                    skip_reason: null,
+                    rpe: null,
+                    rir: null,
+                    set_type: 'working' as const
+                  }))
             }
           })
         }))
@@ -114,6 +124,8 @@ export const useActiveWorkout = create<ActiveWorkoutState>()(
                 reps: 0,
                 is_pr: false,
                 is_completed: false,
+                is_skipped: false,
+                skip_reason: null,
                 rpe: null,
                 rir: null,
                 set_type: 'working' as const
@@ -142,6 +154,8 @@ export const useActiveWorkout = create<ActiveWorkoutState>()(
                 reps: 8,
                 is_pr: false,
                 is_completed: false,
+                is_skipped: false,
+                skip_reason: null,
                 rpe: null,
                 rir: null,
                 set_type: 'working' as const
@@ -225,6 +239,8 @@ export const useActiveWorkout = create<ActiveWorkoutState>()(
           reps: lastSet?.reps || 0,
           is_pr: false,
           is_completed: false,
+          is_skipped: false,
+          skip_reason: null,
           rpe: null,
           rir: null,
           set_type: lastSet?.set_type || 'working'
@@ -283,6 +299,66 @@ export const useActiveWorkout = create<ActiveWorkoutState>()(
             } : ex
           )
         }
+        return { groups: newGroups }
+      }),
+
+      skipExercise: (gIdx, exIdx, isSkipped, reason) => set((state) => {
+        const newGroups = [...state.groups]
+        if (!newGroups[gIdx] || !newGroups[gIdx].exercises[exIdx]) return state
+
+        const exercise = { ...newGroups[gIdx].exercises[exIdx] }
+        ;(exercise as any).is_skipped = isSkipped
+        ;(exercise as any).skip_reason = isSkipped ? (reason || null) : null
+        
+        exercise.sets = exercise.sets.map(s => ({
+          ...s,
+          is_completed: false,
+          is_skipped: isSkipped,
+          skip_reason: isSkipped ? (reason || null) : null
+        }))
+
+        newGroups[gIdx] = {
+          ...newGroups[gIdx],
+          exercises: newGroups[gIdx].exercises.map((ex, i) => 
+            i === exIdx ? exercise : ex
+          )
+        }
+
+        return { groups: newGroups }
+      }),
+
+      skipSet: (gIdx, exIdx, sIdx, isSkipped, reason) => set((state) => {
+        const newGroups = [...state.groups]
+        if (!newGroups[gIdx] || !newGroups[gIdx].exercises[exIdx] || !newGroups[gIdx].exercises[exIdx].sets[sIdx]) return state
+
+        const exercise = { ...newGroups[gIdx].exercises[exIdx] }
+        const sets = [...exercise.sets]
+        sets[sIdx] = {
+          ...sets[sIdx],
+          is_completed: false,
+          is_skipped: isSkipped,
+          skip_reason: isSkipped ? (reason || null) : null
+        }
+
+        exercise.sets = sets
+        
+        // If all sets in the exercise are skipped, mark the entire exercise as skipped
+        const allSkipped = sets.every(s => s.is_skipped)
+        if (allSkipped) {
+          ;(exercise as any).is_skipped = true
+          ;(exercise as any).skip_reason = reason || null
+        } else {
+          ;(exercise as any).is_skipped = false
+          ;(exercise as any).skip_reason = null
+        }
+
+        newGroups[gIdx] = {
+          ...newGroups[gIdx],
+          exercises: newGroups[gIdx].exercises.map((ex, i) => 
+            i === exIdx ? exercise : ex
+          )
+        }
+
         return { groups: newGroups }
       }),
 

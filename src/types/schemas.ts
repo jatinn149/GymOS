@@ -63,6 +63,8 @@ export const SetLogSchema = z.object({
   set_type: z.enum(['warmup', 'working', 'drop', 'failure']).default('working'),
   is_pr: z.boolean().default(false),
   is_completed: z.boolean().default(false),
+  is_skipped: z.boolean().default(false),
+  skip_reason: z.string().optional().nullable(),
   notes: z.string().nullable().optional(),
   group_id: z.string().optional().nullable(),
   group_type: z.string().optional().nullable(),

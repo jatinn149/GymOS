@@ -6,6 +6,7 @@ import { AIService } from '@/services/ai-service'
 import { RecoveryService } from '@/services/recovery-service'
 import { WorkoutService } from '@/services/workout-service'
 import { PRService } from '@/services/pr-service'
+import { revalidatePath } from 'next/cache'
 
 export async function finishWorkoutAnalysis(workoutLogId: string, userId: string) {
   // 1. Authenticate user session using header-optimized helper
@@ -283,6 +284,12 @@ export async function finishWorkoutAnalysis(workoutLogId: string, userId: string
   } catch (achError) {
     console.error('[analysis-action] Error triggering achievement evaluation post-workout:', achError)
   }
+
+  // Purge Next.js router cache for all server component pages dependent on workout data
+  revalidatePath('/dashboard')
+  revalidatePath('/dashboard/history')
+  revalidatePath('/dashboard/analytics')
+  revalidatePath('/dashboard/workouts')
 
   return { 
     success: true, 

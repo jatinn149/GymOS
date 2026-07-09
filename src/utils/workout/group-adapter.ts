@@ -16,6 +16,8 @@ export interface WorkoutGroup {
     sets: SetLog[]
     target_rpe?: number
     target_percentage_1rm?: number
+    is_skipped?: boolean
+    skip_reason?: string | null
   }[]
 }
 

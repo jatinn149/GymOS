@@ -42,6 +42,7 @@ interface WorkoutPlanExercise extends TemplateExercise {
 interface WorkoutPlanDay {
   id: string
   name: string
+  split_day?: string
   exercises: WorkoutPlanExercise[]
 }
 
@@ -59,7 +60,9 @@ export function WorkoutBuilder({
   
   const [step, setStep] = useState<'level' | 'split' | 'routine'>(mode === 'edit' ? 'routine' : 'level')
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel | null>(null)
-  const [selectedSplit, setSelectedSplit] = useState<SplitType | null>(null)
+  const [selectedSplit, setSelectedSplit] = useState<SplitType | null>(
+    mode === 'edit' && initialRoutine[0] ? (initialRoutine[0].split_day as SplitType) || 'Custom' : null
+  )
   
   const [routine, setRoutine] = useState<WorkoutPlanDay[]>(initialRoutine)
   const [removedWorkoutIds, setRemovedWorkoutIds] = useState<string[]>([])
@@ -169,6 +172,14 @@ export function WorkoutBuilder({
 
   const handleSelectSplit = async (split: SplitType) => {
     setSelectedSplit(split)
+    
+    if (mode === 'edit') {
+      const idsToRemove = routine.map(d => d.id).filter(id => id.length > 20)
+      if (idsToRemove.length > 0) {
+        setRemovedWorkoutIds(prev => [...prev, ...idsToRemove])
+      }
+    }
+
     if (split === 'Custom') {
       setRoutine([{ id: crypto.randomUUID(), name: 'Day 1', exercises: [] }])
       setStep('routine')
@@ -295,7 +306,6 @@ export function WorkoutBuilder({
       return day
     }))
   }
-
   const handleFinalize = async () => {
     setIsSaving(true)
     setError(null)
@@ -303,34 +313,109 @@ export function WorkoutBuilder({
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) throw new Error('Not authenticated')
 
-      // 1. Delete removed workouts
-      if (removedWorkoutIds.length > 0) {
-        await supabase.from('workouts').delete().in('id', removedWorkoutIds)
+      // Get existing workouts of this user to determine reference routine (for progression mapping)
+      const { data: dbWorkouts, error: dbWorkoutsError } = await supabase
+        .from('workouts')
+        .select('id, name')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: true })
+
+      if (dbWorkoutsError) throw dbWorkoutsError
+
+      const referenceRoutine = mode === 'edit' ? initialRoutine : (dbWorkouts || [])
+
+      // A. Query recent logs to find the active progression log (matching up to 15 logs)
+      const { data: recentLogs } = await supabase
+        .from('workout_logs')
+        .select('id, workout_id, workouts(name)')
+        .eq('user_id', user.id)
+        .order('started_at', { ascending: false })
+        .limit(15)
+
+      // Fetch user profile to get tracking_preferences starting_workout_id fallback
+      const { data: userProfile } = await supabase
+        .from('users')
+        .select('tracking_preferences')
+        .eq('id', user.id)
+        .single()
+
+      const startingWorkoutId = (userProfile?.tracking_preferences as any)?.starting_workout_id
+
+      let matchedLog = null
+      let oldNextIdx = 0
+
+      if (recentLogs && recentLogs.length > 0 && referenceRoutine.length > 0) {
+        for (const log of recentLogs) {
+          let lastIdx = referenceRoutine.findIndex(w => w.id === log.workout_id)
+          if (lastIdx === -1 && (log.workouts as any)?.name) {
+            const logName = (log.workouts as any).name.toLowerCase()
+            lastIdx = referenceRoutine.findIndex(w => w.name.toLowerCase() === logName)
+          }
+          if (lastIdx !== -1) {
+            matchedLog = log
+            oldNextIdx = (lastIdx + 1) % referenceRoutine.length
+            break
+          }
+        }
       }
 
-      // 2. Save level
+      // If no matched log in history, check if startingWorkoutId is set
+      if (!matchedLog && startingWorkoutId && referenceRoutine.length > 0) {
+        const startIdx = referenceRoutine.findIndex(w => w.id === startingWorkoutId)
+        if (startIdx !== -1) {
+          oldNextIdx = startIdx
+        }
+      }
+
+      // Establish list of workouts to delete at the very end to protect logs foreign keys
+      const workoutsToDelete = mode === 'create'
+        ? (dbWorkouts || []).map(w => w.id)
+        : removedWorkoutIds
+
+      // 1. Save experience level
       await supabase.from('users').update({ experience_level: experienceLevel?.toLowerCase() }).eq('id', user.id)
+
+      const savedWorkoutIds: string[] = []
+      let index = 0
 
       for (const day of routine) {
         if (day.exercises.length === 0) continue
 
         let workoutId: string
+        const isExisting = referenceRoutine.some(d => d.id === day.id)
+        
+        // Force sequential timestamps to ensure database created_at ascending order matches visual order
+        const createdAt = new Date(Date.now() + index * 1000).toISOString()
 
-        if (mode === 'edit' && day.id.length > 20) {
-          // Update existing workout record if it's a UUID (from DB)
+        if (mode === 'edit' && isExisting) {
+          // Update existing workout record if it exists in DB
           workoutId = day.id
-          await supabase.from('workouts').update({ name: day.name }).eq('id', workoutId)
+          const { error: updateError } = await supabase
+            .from('workouts')
+            .update({ 
+              name: day.name,
+              created_at: createdAt
+            })
+            .eq('id', workoutId)
+
+          if (updateError) throw updateError
           
           // Delete existing exercises to replace them (simplest way to handle reorders/removals)
-          await supabase.from('workout_exercises').delete().eq('workout_id', workoutId)
+          const { error: deleteExError } = await supabase
+            .from('workout_exercises')
+            .delete()
+            .eq('workout_id', workoutId)
+
+          if (deleteExError) throw deleteExError
         } else {
-          // 1. Create Workout Header
+          // Create Workout Header
           const { data: workout, error: workoutError } = await supabase
             .from('workouts')
             .insert({
               user_id: user.id,
               name: day.name,
-              split_day: selectedSplit
+              split_day: selectedSplit,
+              created_at: createdAt
             })
             .select()
             .single()
@@ -339,16 +424,18 @@ export function WorkoutBuilder({
           workoutId = workout.id
         }
 
-        // 2. Insert Exercises
-        const workoutExercises = day.exercises.map((ex, index) => ({
+        savedWorkoutIds.push(workoutId)
+
+        // Insert Exercises
+        const workoutExercises = day.exercises.map((ex, indexEx) => ({
           workout_id: workoutId,
           exercise_id: ex.id,
-          order: index,
+          order: indexEx,
           default_sets: ex.sets,
           default_reps: ex.reps,
           group_id: ex.group_id || null,
           group_type: ex.group_type || 'straight_set',
-          group_order: ex.group_order !== undefined ? ex.group_order : index
+          group_order: ex.group_order !== undefined ? ex.group_order : indexEx
         }))
 
         const { error: exercisesError } = await supabase
@@ -356,9 +443,52 @@ export function WorkoutBuilder({
           .insert(workoutExercises)
 
         if (exercisesError) throw exercisesError
+        index++
+      }
+
+      // B. Update last log's workout_id to match the mapped progression
+      if (matchedLog && savedWorkoutIds.length > 0) {
+        const newNextIdx = Math.min(oldNextIdx, savedWorkoutIds.length - 1)
+        const lastCompletedWorkoutId = newNextIdx === 0 
+          ? savedWorkoutIds[savedWorkoutIds.length - 1] 
+          : savedWorkoutIds[newNextIdx - 1]
+
+        const { error: logUpdateError } = await supabase
+          .from('workout_logs')
+          .update({ workout_id: lastCompletedWorkoutId })
+          .eq('id', matchedLog.id)
+
+        if (logUpdateError) throw logUpdateError
+      } else if (startingWorkoutId && savedWorkoutIds.length > 0) {
+        const newNextIdx = Math.min(oldNextIdx, savedWorkoutIds.length - 1)
+        const newStartingWorkoutId = savedWorkoutIds[newNextIdx]
+        
+        const updatedPrefs = {
+          ...(userProfile?.tracking_preferences || {}),
+          starting_workout_id: newStartingWorkoutId
+        }
+
+        const { error: profileUpdateError } = await supabase
+          .from('users')
+          .update({ tracking_preferences: updatedPrefs })
+          .eq('id', user.id)
+
+        if (profileUpdateError) throw profileUpdateError
+      }
+
+      // C. Delete old/removed workouts (run at the end so foreign key update is committed first)
+      if (workoutsToDelete.length > 0) {
+        const { error: deleteError } = await supabase
+          .from('workouts')
+          .delete()
+          .in('id', workoutsToDelete)
+
+        if (deleteError) throw deleteError
       }
 
       queryClient.invalidateQueries({ queryKey: ['workouts'] })
+      queryClient.invalidateQueries({ queryKey: ['nextWorkout'] })
+
       if (onComplete) {
         onComplete()
       } else {
